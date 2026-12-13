@@ -96,6 +96,7 @@ sealed interface ImeUiAction {
     data class SelectPassiveMath(val result: String) : ImeUiAction
     data class SelectEnglishSuggestion(val word: String) : ImeUiAction
     data class CommitText(val text: String) : ImeUiAction
+    data class CommitCommonPhrase(val template: String) : ImeUiAction
     data class CommitQwertyChar(val char: String) : ImeUiAction
     data class CommaOrPeriodKey(val isComma: Boolean) : ImeUiAction
     data object ToggleFlypyLanguageMode : ImeUiAction
@@ -123,6 +124,7 @@ sealed interface ImeUiAction {
     data class MoveCursorByChars(val delta: Int) : ImeUiAction
     data object InsertSpace : ImeUiAction
     data object Backspace : ImeUiAction
+    data class BackspaceRepeat(val repeatTick: Int) : ImeUiAction
     data object EnterOrNewline : ImeUiAction
     data object HideKeyboard : ImeUiAction
     data object SwitchKeyboard : ImeUiAction

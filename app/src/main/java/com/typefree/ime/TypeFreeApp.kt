@@ -47,6 +47,34 @@ class TypeFreeApp : Application() {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val flypyLoading = AtomicBoolean(false)
     private val rimeDeploying = AtomicBoolean(false)
+    @Volatile
+    private var lastScheduledFuzzyConfig: com.typefree.ime.data.FuzzyPinyinConfig? = null
+
+    @Volatile
+    private var lastScheduledPinyinTypoCorrectionEnabled: Boolean? = null
+
+    fun scheduleFuzzyPinyinRebuild(
+        config: com.typefree.ime.data.FuzzyPinyinConfig,
+        pinyinTypoCorrectionEnabled: Boolean = repository.settings.value.pinyinTypoCorrectionEnabled
+    ) {
+        if (lastScheduledFuzzyConfig == config &&
+            lastScheduledPinyinTypoCorrectionEnabled == pinyinTypoCorrectionEnabled
+        ) return
+        lastScheduledFuzzyConfig = config
+        lastScheduledPinyinTypoCorrectionEnabled = pinyinTypoCorrectionEnabled
+        appScope.launch {
+            runCatching {
+                val s = repository.settings.value
+                rimeDataManager.applyFuzzyPinyinConfig(
+                    config = config,
+                    activeScheme = s.inputScheme,
+                    doublePinyinLayout = s.doublePinyinLayout,
+                    pinyinTypoCorrectionEnabled = pinyinTypoCorrectionEnabled
+                )
+                rimeInputEngine.setInputScheme(s.inputScheme, s.doublePinyinLayout)
+            }
+        }
+    }
     private val _flypyDictionary = MutableStateFlow(FlypyDictionary.empty())
     val flypyDictionary: StateFlow<FlypyDictionary> = _flypyDictionary.asStateFlow()
 
@@ -70,6 +98,8 @@ class TypeFreeApp : Application() {
             localModelRegistry = localModelRegistry
         )
         rimeDataManager = RimeDataManager(this)
+        rimeDataManager.setFuzzyPinyinConfigOnly(repository.settings.value.fuzzyPinyinConfig)
+        rimeDataManager.setPinyinTypoCorrectionEnabledOnly(repository.settings.value.pinyinTypoCorrectionEnabled)
         rimeInputEngine = RimeInputEngine(
             rimeBridge = rimeDataManager.rimeBridge,
             initialScheme = repository.settings.value.inputScheme,

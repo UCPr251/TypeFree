@@ -445,7 +445,31 @@ fun ApiSettingsScreen(
             }
             isBackupBusy = false
             res.onSuccess { outcome ->
+                val fuzzyRulesChanged = !outcome.settings.fuzzyPinyinConfig.hasSameEngineRules(settings.fuzzyPinyinConfig)
+                val typoCorrectionChanged = outcome.settings.pinyinTypoCorrectionEnabled != settings.pinyinTypoCorrectionEnabled
                 repository.updateSettings { outcome.settings }
+                if (fuzzyRulesChanged || typoCorrectionChanged) {
+                    coroutineScope.launch(Dispatchers.IO) {
+                        runCatching {
+                            val app = com.typefree.ime.TypeFreeApp.instance
+                            app.rimeDataManager.applyFuzzyPinyinConfig(
+                                config = outcome.settings.fuzzyPinyinConfig,
+                                activeScheme = outcome.settings.inputScheme,
+                                doublePinyinLayout = outcome.settings.doublePinyinLayout,
+                                pinyinTypoCorrectionEnabled = outcome.settings.pinyinTypoCorrectionEnabled
+                            )
+                            if (outcome.settings.inputScheme.usesRime &&
+                                !app.rimeDataManager.isSchemeHandledByEnhancedEngine(outcome.settings.inputScheme)
+                            ) {
+                                app.rimeInputEngine.setInputScheme(
+                                    outcome.settings.inputScheme,
+                                    outcome.settings.doublePinyinLayout,
+                                    forceReapply = true
+                                )
+                            }
+                        }
+                    }
+                }
                 backupIsError = false
                 backupStatusMsg = formatMergeSuccessMessage(outcome = outcome)
             }.onFailure { err ->

@@ -7,6 +7,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import kotlin.math.abs
+import com.typefree.core.ime.coordinator.DirectCommandType
 import com.typefree.core.ime.enhancer.CodetableCodeDeriver
 import com.typefree.core.ime.enhancer.PhraseSuggestion
 import com.typefree.core.ime.enhancer.SafeMathEvaluator
@@ -26,6 +27,7 @@ import com.typefree.ime.ime.engine.EngineResult
 import com.typefree.ime.ime.engine.FlypyInputEngine
 import com.typefree.ime.ime.engine.InputEngine
 import com.typefree.ime.ime.engine.KeyInput
+import com.typefree.ime.ime.engine.RimeInputEngine
 import com.typefree.ime.ime.expression.EmojiSuggestionEngine
 import com.typefree.ime.ime.expression.ExpressionCatalog
 import com.typefree.ime.ime.flypy.FlypyDictionary
@@ -61,6 +63,18 @@ interface ImeHostCallbacks {
         markManualEdit: Boolean = false,
         playFeedback: Boolean = true
     )
+
+    fun commitTextWithCursorOffset(
+        text: String,
+        cursorLeftOffset: Int,
+        recordUndo: Boolean,
+        markManualEdit: Boolean = false,
+        playFeedback: Boolean = true
+    ) {
+        commitDirectText(text, recordUndo, markManualEdit, playFeedback)
+    }
+
+    fun executeDirectCommand(commandType: DirectCommandType) {}
 
     fun pushUndoSnapshot(snapshot: UndoSnapshot?)
     fun peekTopUndoSnapshot(): UndoSnapshot?
@@ -107,7 +121,15 @@ class TypingController(
         set(value) {
             field = value
             value?.setIncognitoMode(isIncognitoMode)
+            (value as? RimeInputEngine)?.clipboardReader = {
+                host.readSystemClipboardText()
+            }
         }
+
+    init {
+        flypyInputEngine.delegate.clipboardReader = { host.readSystemClipboardText() }
+        flypyInputEngine.delegate.incognitoProvider = { isIncognitoMode }
+    }
 
     var codetableEnhancedEngine: CodetableEnhancedInputEngine? = null
         set(value) {
@@ -132,6 +154,7 @@ class TypingController(
     var reverseLookupMapProvider: () -> Map<String, List<String>> = { emptyMap() }
     var onSaveUserPhrase: ((word: String, code: String) -> Unit)? = null
     var onUndoRequested: (() -> Unit)? = null
+    var onHideKeyboardRequested: (() -> Unit)? = null
     private var lastCommittedForRepeat: String = ""
     private var lastCommitDuringDispatch: String = ""
     private var lastOptimisticBeforeCursor: String = ""
@@ -501,17 +524,32 @@ class TypingController(
                     predictionCoordinator.dismissPredictions(resetChain = false)
                 }
             }
+            is EngineResult.Command -> {
+                syncEngineStateToUi()
+                predictionCoordinator.dismissPredictions(resetChain = true)
+                host.executeDirectCommand(result.commandType)
+            }
             is EngineResult.Commit -> {
                 val stillComposing = result.remainComposing || isComposing
                 syncEngineStateToUi()
                 if (result.text.isNotEmpty()) {
                     val markManual = activeAllowsAutoLearn
-                    host.commitDirectText(
-                        text = result.text,
-                        recordUndo = true,
-                        markManualEdit = markManual,
-                        playFeedback = false
-                    )
+                    if (result.cursorLeftOffset > 0) {
+                        host.commitTextWithCursorOffset(
+                            text = result.text,
+                            cursorLeftOffset = result.cursorLeftOffset,
+                            recordUndo = true,
+                            markManualEdit = markManual,
+                            playFeedback = false
+                        )
+                    } else {
+                        host.commitDirectText(
+                            text = result.text,
+                            recordUndo = true,
+                            markManualEdit = markManual,
+                            playFeedback = false
+                        )
+                    }
                     if (!markManual) {
                         recordKeyboardCommitIfEligible(result.text)
                     }
@@ -562,6 +600,9 @@ class TypingController(
             }
             KeyGestureActionType.EDITOR_SHORTCUT -> {
                 binding.editorShortcut?.let(::handleEditorShortcutAction)
+            }
+            KeyGestureActionType.HIDE_KEYBOARD -> {
+                onHideKeyboardRequested?.invoke()
             }
         }
     }
@@ -992,9 +1033,17 @@ class TypingController(
         if (curr.tabMode == KeyboardTabMode.QWERTY && curr.isFlypyChineseMode) {
             if (ch.length == 1) {
                 host.performKeyFeedback(strong = false)
-                val prevCode = activeEngine.state.value.rawCode
+                val eng = activeEngine
+                if (eng is CodetableEnhancedInputEngine &&
+                    !eng.state.value.isComposing &&
+                    safeSettings().useSurroundingContext &&
+                    !ImeLogic.isPasswordEditorInputType(curr.currentInputType)
+                ) {
+                    eng.coordinator.syncExternalCursorContext(host.readSurroundingBeforeCursor(48))
+                }
+                val prevCode = eng.state.value.rawCode
                 lastCommitDuringDispatch = ""
-                val result = activeEngine.onKey(KeyInput.CharKey(ch[0]))
+                val result = eng.onKey(KeyInput.CharKey(ch[0]))
                 val committed = (result as? EngineResult.Commit)?.text?.ifEmpty { null }
                     ?: lastCommitDuringDispatch
                 detectAndRecordSnippetHitIfMatched(prevCode, committed)
@@ -1316,15 +1365,19 @@ class TypingController(
         host.performKeyFeedback(strong = false)
         val nextExpanded = !host.stateFlow.value.isFlypyCandidateSheetExpanded
         if (nextExpanded) {
-            activeEngine.requestMoreCandidates(60)
-            syncEngineStateToUi()
+            if (activeEngine.state.value.candidates.size < RimeInputEngine.INITIAL_EXPANDED_CANDIDATES) {
+                activeEngine.requestMoreCandidates(RimeInputEngine.INITIAL_EXPANDED_CANDIDATES)
+                syncEngineStateToUi()
+            }
+        } else {
+            activeEngine.resetCandidateWindowToCompact()
         }
         host.stateFlow.update {
             it.copy(isFlypyCandidateSheetExpanded = nextExpanded)
         }
     }
 
-    fun requestMoreCandidates(minCount: Int = 60) {
+    fun requestMoreCandidates(minCount: Int = 0) {
         activeEngine.requestMoreCandidates(minCount)
         syncEngineStateToUi()
     }
@@ -1359,20 +1412,27 @@ class TypingController(
         }
         host.tryAutoLearnFromRecentEdit()
         host.commitDirectText(" ", recordUndo = false, markManualEdit = false)
+        (activeEngine as? CodetableEnhancedInputEngine)?.coordinator?.onIdleTextPassthrough(" ")
         refreshEnglishAutoCapState()
     }
 
-    fun deleteBackward() {
+    fun deleteBackward(repeatTick: Int = 0) {
         dismissT9QuickPunctuation()
         predictionCoordinator.onBackspacePressed()
         val curr = host.stateFlow.value
         if (curr.tabMode == KeyboardTabMode.QWERTY && curr.isFlypyChineseMode) {
-            val result = activeEngine.onKey(KeyInput.Backspace())
+            val composingStep = if (repeatTick > 0) {
+                ImeLogic.computeComposingBackspaceStep(repeatTick)
+            } else {
+                1
+            }
+            val result = activeEngine.onKey(KeyInput.Backspace(count = composingStep))
             if (result != EngineResult.PassThrough) {
                 host.performKeyFeedback(strong = false)
                 syncEngineStateToUi()
                 return
             }
+            syncEngineStateToUi()
         }
         host.performKeyFeedback(strong = false)
         val ic = host.currentInputConnection() ?: return
@@ -1404,7 +1464,20 @@ class TypingController(
                 }
                 val before = ic.getTextBeforeCursor(2, 0)?.toString().orEmpty()
                 val deleteLen = ImeLogic.computeBackspaceDeleteLength(before).coerceAtLeast(1)
-                ic.deleteSurroundingText(deleteLen, 0)
+                (activeEngine as? CodetableEnhancedInputEngine)?.coordinator?.onIdleBackspace(deleteLen)
+                // Prefer standard KEYCODE_DEL so WeChat custom emoji spans ([微笑]), multi-codepoint
+                // skin-tone/ZWJ emojis, and remote-desktop/canvas hosts (e.g. webtop) handle
+                // single-tap atomic deletion properly; fall back to deleteSurroundingText if unhandled.
+                val dispatchedDelKey = runCatching {
+                    val downOk = ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+                    if (downOk) {
+                        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
+                    }
+                    downOk
+                }.getOrDefault(false)
+                if (!dispatchedDelKey) {
+                    ic.deleteSurroundingText(deleteLen, 0)
+                }
             }
             host.recordManualEditTouch()
         } catch (_: Exception) {
@@ -1432,6 +1505,12 @@ class TypingController(
                             playFeedback = true
                         )
                     }
+                    return
+                }
+                is EngineResult.Command -> {
+                    predictionCoordinator.dismissPredictions(resetChain = true)
+                    host.performKeyFeedback(strong = false)
+                    host.executeDirectCommand(res.commandType)
                     return
                 }
                 EngineResult.Consumed -> {

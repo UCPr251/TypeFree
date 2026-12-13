@@ -67,6 +67,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.typefree.core.ime.coordinator.CommitAction
 import com.typefree.core.ime.enhancer.CodetableCodeDeriver
+import com.typefree.core.ime.enhancer.ContextTriggerDictManager
+import com.typefree.core.ime.enhancer.ContextTriggerRule
 import com.typefree.core.ime.enhancer.DirectCommandEngine
 import com.typefree.core.ime.enhancer.ShadowDictManager
 import com.typefree.core.ime.importer.CustomUserPhraseFileEditor
@@ -104,7 +106,7 @@ fun CodetableAdvancedManagementCard(
     settings: AppSettings,
     activeProfile: SchemaProfile,
     rimeDeployState: RimeDeploymentState,
-    defaultExpanded: Boolean = true,
+    defaultExpanded: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -117,10 +119,11 @@ fun CodetableAdvancedManagementCard(
     var cardExpanded by rememberSaveable(defaultExpanded) { mutableStateOf(defaultExpanded) }
     var feedbackMessage by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
-    var presetsExpanded by rememberSaveable { mutableStateOf(true) }
-    var phrasesExpanded by rememberSaveable { mutableStateOf(true) }
+    var presetsExpanded by rememberSaveable { mutableStateOf(false) }
+    var phrasesExpanded by rememberSaveable { mutableStateOf(false) }
     var subDictsExpanded by rememberSaveable { mutableStateOf(false) }
     var shadowExpanded by rememberSaveable { mutableStateOf(false) }
+    var contextTriggersExpanded by rememberSaveable { mutableStateOf(false) }
 
     val profileTitle = localizedActiveProfileName(
         schemaId = schemaId,
@@ -166,7 +169,7 @@ fun CodetableAdvancedManagementCard(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = tr("码表进阶管理", "Advanced Codetable", "碼表進階管理"),
+                                text = tr("高级调优（码表与词库规则）", "Advanced Tuning (Codetable)", "進階調校（碼表與詞庫規則）"),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
@@ -177,9 +180,9 @@ fun CodetableAdvancedManagementCard(
                         }
                         Text(
                             text = tr(
-                                "方案一键安装、置顶/自造词、子词库与阴影规则",
-                                "One-tap preset schemas, pinned/user phrases, sub-dicts & pin/block rules",
-                                "方案一鍵安裝、置頂/自造詞、子詞庫與陰影規則"
+                                "方案安装、自造词、分类子词库与生僻字分层、固定排第一 / 屏蔽词与暗词库",
+                                "Preset schemas, user phrases, sub-dicts, pinned-first / blocked words & context triggers",
+                                "方案安裝、自造詞、分類子詞庫與生僻字分層、固定排第一 / 封鎖詞與暗詞庫"
                             ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -268,12 +271,12 @@ fun CodetableAdvancedManagementCard(
                         )
                     }
 
-                    // 2. User & pinned phrases (_top / _user)
+                    // 2. User & pinned phrases
                     ExpandableCodetableSubsection(
                         title = tr(
-                            "自造词与置顶词管理 (_top / _user)",
-                            "Pinned & User Phrases (_top / _user)",
-                            "自造詞與置頂詞管理 (_top / _user)"
+                            "自造词与常用置顶词",
+                            "User & Pinned Phrases",
+                            "自造詞與常用置頂詞"
                         ),
                         badge = schemaId,
                         expanded = phrasesExpanded,
@@ -290,14 +293,14 @@ fun CodetableAdvancedManagementCard(
                         )
                     }
 
-                    // 3. Sub-dictionaries & ext/ lexicons
+                    // 3. Sub-dictionaries & rare-char stratification
                     ExpandableCodetableSubsection(
                         title = tr(
-                            "分类子词库与扩展词库 (ext/)",
-                            "Sub-Dictionaries & Extensions (ext/)",
-                            "分類子詞庫與擴充詞庫 (ext/)"
+                            "分类子词库与生僻字分层",
+                            "Sub-Dictionaries & Rare Char Layers",
+                            "分類子詞庫與生僻字分層"
                         ),
-                        badge = "Layer +1",
+                        badge = tr("分库", "Sub-Dicts", "分庫"),
                         expanded = subDictsExpanded,
                         onToggle = { subDictsExpanded = !subDictsExpanded }
                     ) {
@@ -312,14 +315,14 @@ fun CodetableAdvancedManagementCard(
                         )
                     }
 
-                    // 4. Shadow pin/block rules (shadow.yaml)
+                    // 4. Pinned-first & blocked words
                     ExpandableCodetableSubsection(
                         title = tr(
-                            "明暗调频 / 屏蔽规则 (shadow.yaml)",
-                            "Pin & Block Rules (shadow.yaml)",
-                            "置頂 / 封鎖規則 (shadow.yaml)"
+                            "固定排第一的词 / 屏蔽词",
+                            "Pinned First & Blocked Words",
+                            "固定排第一的詞 / 封鎖詞"
                         ),
-                        badge = tr("置顶/屏蔽", "Pin/Block", "置頂/封鎖"),
+                        badge = tr("固定/屏蔽", "Pin/Block", "固定/封鎖"),
                         expanded = shadowExpanded,
                         onToggle = { shadowExpanded = !shadowExpanded }
                     ) {
@@ -329,6 +332,28 @@ fun CodetableAdvancedManagementCard(
                             schemaId = schemaId,
                             deployState = rimeDeployState,
                             metadataVersion = metadataVersion,
+                            onFeedback = { ok, msg -> feedbackMessage = ok to msg }
+                        )
+                    }
+
+                    // 5. PangIME-compatible context-trigger & dual-lookup rules
+                    ExpandableCodetableSubsection(
+                        title = tr(
+                            "暗词库与双检规则 (兼容小胖语法)",
+                            "Context Triggers & Dual-Lookup (PangIME)",
+                            "暗詞庫與雙檢規則 (相容小胖語法)"
+                        ),
+                        badge = tr("双检/ocul", "Dual-Lookup", "雙檢/ocul"),
+                        expanded = contextTriggersExpanded,
+                        onToggle = { contextTriggersExpanded = !contextTriggersExpanded }
+                    ) {
+                        ContextTriggerRulesSection(
+                            context = context,
+                            rimeDataManager = rimeDataManager,
+                            schemaId = schemaId,
+                            deployState = rimeDeployState,
+                            metadataVersion = metadataVersion,
+                            isBusy = isDeploying,
                             onFeedback = { ok, msg -> feedbackMessage = ok to msg }
                         )
                     }
@@ -419,7 +444,7 @@ private fun ExpandableCodetableSubsection(
 fun BuiltInPresetSchemasCard(
     repository: AppRepository,
     rimeDeployState: RimeDeploymentState,
-    defaultExpanded: Boolean = true,
+    defaultExpanded: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -647,7 +672,12 @@ private fun PresetSchemaInstallSection(
                                             rimeDataManager.installPresetSchema(context, preset.assetPath)
                                         }
                                         TypeFreeApp.instance.rimeInputEngine.setInputScheme(InputScheme.RIME_CUSTOM)
-                                        repository.updateSettings { it.copy(inputScheme = InputScheme.RIME_CUSTOM) }
+                                        repository.updateSettings {
+                                            it.copy(
+                                                inputScheme = InputScheme.RIME_CUSTOM,
+                                                lastQwertyIsChinese = true
+                                            )
+                                        }
                                         val okBanner = AppStrings.pick(
                                             appLang,
                                             "✓ 已安装并切换至「$localizedTitle」",
@@ -1931,9 +1961,9 @@ private fun ShadowRulesSection(
                                 context,
                                 AppStrings.pick(
                                     appLang,
-                                    "✓ 已清空全部阴影规则",
-                                    "✓ All shadow rules cleared",
-                                    "✓ 已清空全部陰影規則"
+                                    "✓ 已清空全部固定与屏蔽词规则",
+                                    "✓ All pinned & blocked word rules cleared",
+                                    "✓ 已清空全部固定與封鎖詞規則"
                                 ),
                                 Toast.LENGTH_SHORT
                             ).show()
@@ -2216,5 +2246,226 @@ private fun resolveDocumentDisplayName(context: Context, uri: Uri): String? {
         }
     } catch (_: Exception) {
         null
+    }
+}
+
+@Composable
+internal fun ContextTriggerRulesSection(
+    context: Context,
+    rimeDataManager: RimeDataManager,
+    schemaId: String,
+    deployState: RimeDeploymentState,
+    metadataVersion: Long,
+    isBusy: Boolean,
+    onFeedback: (Boolean, String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var rules by remember { mutableStateOf<List<ContextTriggerRule>>(emptyList()) }
+    var showPasteDialog by remember { mutableStateOf(false) }
+    var pasteBuffer by remember { mutableStateOf("") }
+
+    fun refreshRules() {
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    rimeDataManager.getContextTriggerManager(schemaId).listRules()
+                }.getOrDefault(emptyList())
+            }
+            rules = loaded
+        }
+    }
+
+    LaunchedEffect(schemaId, deployState, metadataVersion) {
+        refreshRules()
+    }
+
+    fun runPangImport(rawText: String) {
+        scope.launch {
+            val report = withContext(Dispatchers.IO) {
+                val r = rimeDataManager.importPangMixedDictSync(rawText, schemaId)
+                if (r.ok && rimeDataManager.isReady) {
+                    runCatching { rimeDataManager.reloadActiveEnhancedSchema(schemaId) }
+                }
+                r
+            }
+            refreshRules()
+            onFeedback(report.ok, report.summaryMessage)
+            Toast.makeText(context, report.summaryMessage, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val txtLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val text = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        ContextTriggerDictManager.decodeTextAutoCharset(stream.readBytes())
+                    }
+                }.getOrNull()
+            }
+            if (text.isNullOrBlank()) {
+                onFeedback(false, "读取词库文件为空或编码不支持（请使用 UTF-8 文本）")
+            } else {
+                runPangImport(text)
+            }
+        }
+    }
+
+    if (showPasteDialog) {
+        AlertDialog(
+            onDismissRequest = { showPasteDialog = false },
+            title = {
+                Text(
+                    tr(
+                        "粘贴小胖暗词库 / 双检用户编码",
+                        "Paste PangIME Context & Dual-Lookup Rules",
+                        "貼上小胖暗詞庫 / 雙檢使用者編碼"
+                    ),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        tr(
+                            "支持混合粘贴五段式暗词库（前缀#后缀#编码#1#1 / &ocul&1&1）、\$cmd(正文,标签)、明词库及 #删 / #固 规则，自动分类导入。",
+                            "Supports mixed 5-segment context triggers (# / &), \$cmd(body,label), user phrases, and #删 / #固 modifiers.",
+                            "支援混合貼上五段式暗詞庫、\$cmd(正文,標籤)、明詞庫及 #刪 / #固 規則。"
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = pasteBuffer,
+                        onValueChange = { pasteBuffer = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 6,
+                        maxLines = 12,
+                        placeholder = {
+                            Text("阿莫西林#[阿莫西林胶囊|阿莫西林片]##1#1\n检测#监测血压#xtya#1#1")
+                        }
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = pasteBuffer.isNotBlank(),
+                    onClick = {
+                        val content = pasteBuffer
+                        pasteBuffer = ""
+                        showPasteDialog = false
+                        runPangImport(content)
+                    }
+                ) {
+                    Text(tr("导入并生效", "Import", "匯入並生效"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPasteDialog = false }) {
+                    Text(tr("取消", "Cancel", "取消"))
+                }
+            }
+        )
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = tr(
+                "支持上下文暗首选/纠错、上屏无码自动展开（##1#1）及 ocul / /ul 双检多级模板与配液循环切换。",
+                "Supports context-aware top-1 overrides, post-commit auto menus (##1#1), and ocul / /ul dual-lookup templates.",
+                "支援上下文暗首選/糾錯、上屏無碼自動展開（##1#1）及 ocul / /ul 雙檢多級範本。"
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilledTonalButton(
+                enabled = !isBusy,
+                onClick = { txtLauncher.launch("text/*") },
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(tr("导入 .txt 文件", "Import .txt", "匯入 .txt 檔案"), style = MaterialTheme.typography.labelMedium)
+            }
+            OutlinedButton(
+                enabled = !isBusy,
+                onClick = { showPasteDialog = true },
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(tr("粘贴文本导入", "Paste Rules", "貼上文字匯入"), style = MaterialTheme.typography.labelMedium)
+            }
+            Spacer(modifier = Modifier.weight(1f))
+            if (rules.isNotEmpty()) {
+                TextButton(
+                    enabled = !isBusy,
+                    onClick = {
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                rimeDataManager.clearContextTriggerRulesSync(schemaId)
+                                if (rimeDataManager.isReady) {
+                                    runCatching { rimeDataManager.reloadActiveEnhancedSchema(schemaId) }
+                                }
+                            }
+                            refreshRules()
+                            onFeedback(true, "✓ 已清空暗词库与双检规则")
+                        }
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        tr("清空 (${rules.size})", "Clear (${rules.size})", "清空 (${rules.size})"),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+        }
+
+        if (rules.isNotEmpty()) {
+            Text(
+                text = tr(
+                    "当前生效 ${rules.size} 条暗词库/双检规则（预览前 ${minOf(12, rules.size)} 条）：",
+                    "Active rules: ${rules.size} (showing first ${minOf(12, rules.size)}):",
+                    "目前生效 ${rules.size} 條暗詞庫/雙檢規則："
+                ),
+                style = MaterialTheme.typography.labelMedium,
+                color = TypeFreeEmerald,
+                fontWeight = FontWeight.SemiBold
+            )
+            rules.take(12).forEach { rule ->
+                val codeTag = rule.triggerCode.ifEmpty { "自动" }
+                val modeTag = if (rule.replacePrefix) "替换" else "追加"
+                val prefixSummary = rule.prefixSpecs.joinToString("|")
+                val targetSummary = rule.targets.joinToString(" / ") { it.displayLabel }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        CodetableBadgePill(text = "$codeTag·$modeTag", highlight = rule.replacePrefix, monospace = true)
+                        Text(
+                            text = "$prefixSummary → $targetSummary",
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
     }
 }

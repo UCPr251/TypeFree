@@ -9,6 +9,7 @@ import com.typefree.core.ime.coordinator.SlashSnippetEntry
 import com.typefree.core.ime.coordinator.TypeFreeKeyCoordinator
 import com.typefree.core.ime.enhancer.BriefPrefixIndex
 import com.typefree.core.ime.enhancer.CodetableCodeDeriver
+import com.typefree.core.ime.enhancer.ContextTriggerDictManager
 import com.typefree.core.ime.enhancer.DirectCommandEngine
 import com.typefree.core.ime.enhancer.PhraseSuggestion
 import com.typefree.core.ime.enhancer.PhraseSuggestionTracker
@@ -107,10 +108,12 @@ class CodetableEnhancedInputEngine(
     briefIndex: BriefPrefixIndex = BriefPrefixIndex.empty(),
     reverseLookupMap: Map<String, List<String>> = emptyMap(),
     private val schemaDir: File? = null,
+    private val userDir: File? = null,
     private val clipboardReader: () -> String = { "" },
     private val commitExecutor: AndroidCommitExecutor? = null,
     private val onToast: (String) -> Unit = {},
     private val onOpenHelpMeWrite: () -> Unit = {},
+    private val onOpenAskAi: () -> Unit = {},
     private val onAsyncReloadSchema: ((String) -> Unit)? = null,
     var isActiveEnginePredicate: () -> Boolean = { true },
     var isIncognitoPredicate: () -> Boolean = { false },
@@ -136,6 +139,7 @@ class CodetableEnhancedInputEngine(
     var phraseSuggestionL2Enabled: Boolean = true
         private set
     private var currentSlashSnippets: List<SlashSnippetEntry> = emptyList()
+    private val userWordsLock = Any()
     private val knownUserWords: MutableSet<String> = HashSet()
     private val runtimeUserWordsByCode: MutableMap<String, MutableList<String>> = LinkedHashMap()
     private val knownDictExistenceCache = object : LinkedHashMap<String, Boolean>(64, 0.75f, true) {
@@ -148,11 +152,12 @@ class CodetableEnhancedInputEngine(
     val phraseSuggestionTracker: PhraseSuggestionTracker = PhraseSuggestionTracker()
 
     val subDictToggleManager: SubDictToggleManager? = schemaDir?.let { dir ->
-        SubDictToggleManager(dir) { schemaId ->
+        SubDictToggleManager(dir, userDir) { schemaId ->
             if (onAsyncReloadSchema != null) {
                 onAsyncReloadSchema.invoke(schemaId)
             } else {
                 rimeClient.deploy(schemaId)
+                reloadUserDictWordsCache(schemaId)
                 coordinator.updateProfile(resolveEffectiveProfile(baseProfile))
                 applyPreferenceOverrides()
             }
@@ -161,6 +166,11 @@ class CodetableEnhancedInputEngine(
 
     var shadowDictManager: ShadowDictManager? = schemaDir?.let { dir ->
         ShadowDictManager(dir, initialProfile.schemaId)
+    }
+        private set
+
+    var contextTriggerManager: ContextTriggerDictManager? = schemaDir?.let { dir ->
+        ContextTriggerDictManager(dir, initialProfile.schemaId)
     }
         private set
 
@@ -234,7 +244,12 @@ class CodetableEnhancedInputEngine(
             shadowDictManager = shadowDictManager,
             naturalContinuationEnabled = naturalContinuationEnabled,
             naturalContinuationLimit = naturalContinuationLimit,
-            liveContinuationWordFrequencyLookup = liveContinuationWordFrequencyLookup
+            liveContinuationWordFrequencyLookup = liveContinuationWordFrequencyLookup,
+            contextTriggerManager = contextTriggerManager
+        )
+        created.setSnippetContextProviders(
+            clipboardReader = clipboardReader,
+            incognitoProvider = { isIncognitoPredicate() }
         )
         if (currentSlashSnippets.isNotEmpty()) {
             created.updateSlashSnippets(currentSlashSnippets)
@@ -245,12 +260,12 @@ class CodetableEnhancedInputEngine(
         return created
     }
 
-    private fun snapshotRuntimeUserWords(): Map<String, List<String>> {
+    private fun snapshotRuntimeUserWords(): Map<String, List<String>> = synchronized(userWordsLock) {
         val copy = LinkedHashMap<String, List<String>>(runtimeUserWordsByCode.size)
         for ((k, v) in runtimeUserWordsByCode) {
             if (v.isNotEmpty()) copy[k] = v.toList()
         }
-        return copy
+        copy
     }
 
     private fun applyPreferenceOverrides() {
@@ -258,6 +273,10 @@ class CodetableEnhancedInputEngine(
         coordinator.setNaturalContinuationEnabled(naturalContinuationEnabled)
         coordinator.setNaturalContinuationLimit(naturalContinuationLimit)
         coordinator.setLiveContinuationWordFrequencyLookup(liveContinuationWordFrequencyLookup)
+        coordinator.setSnippetContextProviders(
+            clipboardReader = clipboardReader,
+            incognitoProvider = { isIncognitoPredicate() }
+        )
         coordinator.updateSlashSnippets(currentSlashSnippets)
         coordinator.updateExtraUserWordsByCode(snapshotRuntimeUserWords())
     }
@@ -284,6 +303,7 @@ class CodetableEnhancedInputEngine(
         if (schemaChanged && schemaDir != null) {
             val prevSingleChar = coordinator.singleCharMode
             shadowDictManager = ShadowDictManager(schemaDir, profile.schemaId)
+            contextTriggerManager = ContextTriggerDictManager(schemaDir, profile.schemaId)
             phraseSuggestionTracker.resetWindow()
             if (isActiveEnginePredicate()) {
                 rimeClient.pageSize = currentMaxCandidates
@@ -301,6 +321,8 @@ class CodetableEnhancedInputEngine(
             coordinator.overlayController.updateTrie(symbolTrie)
             coordinator.reverseSplitEngine = ReverseSplitEngine(briefIndex)
             coordinator.directCommandEngine.updateReverseLookupMap(reverseLookupMap)
+            contextTriggerManager?.loadFromDisk()
+            coordinator.contextTriggerManager = contextTriggerManager
             if (isActiveEnginePredicate()) {
                 rimeClient.pageSize = currentMaxCandidates
                 rimeClient.selectSchema(profile.schemaId)
@@ -315,43 +337,78 @@ class CodetableEnhancedInputEngine(
     }
 
     fun reloadUserDictWordsCache(schemaId: String = activeProfile.schemaId) {
-        knownUserWords.clear()
-        runtimeUserWordsByCode.clear()
-        val dir = schemaDir ?: return
-        for (suffix in listOf("_user.txt", "_top.txt")) {
-            val file = File(dir, "$schemaId$suffix")
-            if (!file.isFile) continue
-            runCatching {
-                file.forEachLine(StandardCharsets.UTF_8) { raw ->
-                    val trimmed = raw.trim()
-                    if (trimmed.isEmpty() || trimmed.startsWith("#")) return@forEachLine
-                    val parts = raw.split('\t')
-                    val word = parts.getOrNull(0)?.trim().orEmpty()
-                    val code = parts.getOrNull(1)?.trim()?.lowercase().orEmpty()
-                    if (word.isNotEmpty()) {
-                        knownUserWords.add(word)
-                        if (code.isNotEmpty()) {
-                            val list = runtimeUserWordsByCode.getOrPut(code) { ArrayList(2) }
-                            if (word !in list) list.add(word)
+        val dir = schemaDir
+        val loadedKnown = HashSet<String>()
+        val loadedByCode = LinkedHashMap<String, MutableList<String>>()
+        if (dir != null) {
+            // Load pinned `_top.txt` and personal `_user.txt` first so user entries precede `ext/`
+            for (suffix in listOf("_top.txt", "_user.txt")) {
+                val file = File(dir, "$schemaId$suffix")
+                if (!file.isFile) continue
+                runCatching {
+                    file.forEachLine(StandardCharsets.UTF_8) { raw ->
+                        val trimmed = raw.trim()
+                        if (trimmed.isEmpty() || trimmed.startsWith("#")) return@forEachLine
+                        val parts = raw.split('\t')
+                        val word = parts.getOrNull(0)?.trim().orEmpty()
+                        val code = parts.getOrNull(1)?.trim()?.lowercase().orEmpty()
+                        if (word.isNotEmpty()) {
+                            loadedKnown.add(word)
+                            if (code.isNotEmpty()) {
+                                val list = loadedByCode.getOrPut(code) { ArrayList(2) }
+                                if (word !in list) list.add(word)
+                            }
                         }
                     }
                 }
             }
+            // Merge enabled `ext/*.dict.yaml` sub-dictionaries into runtime user words
+            runCatching {
+                val extCodeMap = SubDictToggleManager(dir, userDir).loadEnabledExtCodeToWords(schemaId)
+                for ((code, words) in extCodeMap) {
+                    if (code.isEmpty()) continue
+                    val list = loadedByCode.getOrPut(code) { ArrayList(words.size) }
+                    for (word in words) {
+                        if (word.isEmpty()) continue
+                        loadedKnown.add(word)
+                        if (word !in list) list.add(word)
+                    }
+                }
+            }
         }
-        coordinator.updateExtraUserWordsByCode(snapshotRuntimeUserWords())
+        val snapshot = synchronized(userWordsLock) {
+            knownUserWords.clear()
+            knownUserWords.addAll(loadedKnown)
+            runtimeUserWordsByCode.clear()
+            runtimeUserWordsByCode.putAll(loadedByCode)
+            knownDictExistenceCache.clear()
+            val copy = LinkedHashMap<String, List<String>>(runtimeUserWordsByCode.size)
+            for ((k, v) in runtimeUserWordsByCode) {
+                if (v.isNotEmpty()) copy[k] = v.toList()
+            }
+            copy
+        }
+        coordinator.updateExtraUserWordsByCode(snapshot)
     }
 
     fun addRuntimeUserPhrase(word: String, code: String) {
         val cleanWord = word.trim()
         val cleanCode = code.trim().lowercase()
         if (cleanWord.isEmpty() || cleanCode.isEmpty()) return
-        knownUserWords.add(cleanWord)
-        knownDictExistenceCache.clear()
-        val list = runtimeUserWordsByCode.getOrPut(cleanCode) { ArrayList(2) }
-        if (cleanWord !in list) {
-            list.add(cleanWord)
+        val snapshot = synchronized(userWordsLock) {
+            knownUserWords.add(cleanWord)
+            knownDictExistenceCache.clear()
+            val list = runtimeUserWordsByCode.getOrPut(cleanCode) { ArrayList(2) }
+            if (cleanWord !in list) {
+                list.add(cleanWord)
+            }
+            val copy = LinkedHashMap<String, List<String>>(runtimeUserWordsByCode.size)
+            for ((k, v) in runtimeUserWordsByCode) {
+                if (v.isNotEmpty()) copy[k] = v.toList()
+            }
+            copy
         }
-        coordinator.updateExtraUserWordsByCode(snapshotRuntimeUserWords())
+        coordinator.updateExtraUserWordsByCode(snapshot)
     }
 
     fun setXiaoheDirectCommandsEnabled(enabled: Boolean) {
@@ -395,7 +452,11 @@ class CodetableEnhancedInputEngine(
 
     fun markPhraseSuggestionAccepted(word: String) {
         phraseSuggestionTracker.markAccepted(word)
-        if (word.isNotBlank()) knownUserWords.add(word.trim())
+        if (word.isNotBlank()) {
+            synchronized(userWordsLock) {
+                knownUserWords.add(word.trim())
+            }
+        }
     }
 
     fun markPhraseSuggestionDismissed(word: String) {
@@ -490,7 +551,20 @@ class CodetableEnhancedInputEngine(
                 }
                 dispatchOutcome(coordinator.onCharKey(key.char, key.nowMillis), candidateCode)
             }
-            is KeyInput.Backspace -> dispatchOutcome(coordinator.onBackspace(key.nowMillis))
+            is KeyInput.Backspace -> {
+                var lastRes: EngineResult = EngineResult.PassThrough
+                val steps = key.count.coerceAtLeast(1)
+                for (i in 0 until steps) {
+                    val stepRes = dispatchOutcome(coordinator.onBackspace(key.nowMillis))
+                    if (stepRes == EngineResult.PassThrough) {
+                        if (i == 0) lastRes = EngineResult.PassThrough
+                        break
+                    }
+                    lastRes = stepRes
+                    if (!coordinator.isComposing) break
+                }
+                lastRes
+            }
             KeyInput.Space -> {
                 val rawBefore = coordinator.snapshotUi().rawCode
                 val code = if (rawBefore.isNotEmpty() && rawBefore.all { it in 'a'..'z' }) rawBefore else ""
@@ -553,11 +627,19 @@ class CodetableEnhancedInputEngine(
     }
 
     override fun requestMoreCandidates(minCount: Int) {
-        val target = maxOf(currentMaxCandidates, minCount)
+        val target = RimeInputEngine.resolveNextCandidateLimit(currentMaxCandidates, minCount)
+        if (target == currentMaxCandidates && rimeClient.pageSize == target) return
         currentMaxCandidates = target
         rimeClient.pageSize = target
         if (coordinator.isComposing) {
             syncUiState()
+        }
+    }
+
+    override fun resetCandidateWindowToCompact() {
+        if (currentMaxCandidates > RimeInputEngine.DEFAULT_PAGE_SIZE) {
+            currentMaxCandidates = RimeInputEngine.DEFAULT_PAGE_SIZE
+            rimeClient.pageSize = RimeInputEngine.DEFAULT_PAGE_SIZE
         }
     }
 
@@ -584,6 +666,7 @@ class CodetableEnhancedInputEngine(
     override fun updateSnippets(snippets: List<SnippetEntry>, nowMillis: Long) {
         currentSlashSnippets = snippets.mapNotNull { entry ->
             if (!entry.enabled || entry.content.isBlank()) return@mapNotNull null
+            if (SnippetMatcher.isDesktopOnlySnippetContent(entry.content)) return@mapNotNull null
             val cleanCode = SnippetMatcher.extractSlashSnippetCode(entry.flypyCode)
             SlashSnippetEntry(
                 code = cleanCode,
@@ -654,11 +737,13 @@ class CodetableEnhancedInputEngine(
     }
 
     private fun wordExistsInKnownDict(word: String, suggestedCode: String? = null): Boolean {
-        if (word in knownUserWords) return true
-        if (word in currentReverseLookupMap) return true
         val cleanSuggested = suggestedCode?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         val cacheKey = if (cleanSuggested != null) "$word|$cleanSuggested" else word
-        knownDictExistenceCache[cacheKey]?.let { return it }
+        synchronized(userWordsLock) {
+            if (word in knownUserWords) return true
+            if (word in currentReverseLookupMap) return true
+            knownDictExistenceCache[cacheKey]?.let { return it }
+        }
 
         val candidateFullCodes = LinkedHashSet<String>(2)
         if (cleanSuggested != null && cleanSuggested.all { it in 'a'..'z' }) {
@@ -673,13 +758,13 @@ class CodetableEnhancedInputEngine(
         for (fullCode in candidateFullCodes) {
             if (fullCode.length >= 2) {
                 if (word in currentBriefIndex.lookup2(fullCode[0], fullCode[1])) {
-                    knownDictExistenceCache[cacheKey] = true
+                    synchronized(userWordsLock) { knownDictExistenceCache[cacheKey] = true }
                     return true
                 }
             }
             if (isTwoCharWord && fullCode.length >= 4) {
                 if (word in currentBriefIndex.lookup2(fullCode[0], fullCode[2])) {
-                    knownDictExistenceCache[cacheKey] = true
+                    synchronized(userWordsLock) { knownDictExistenceCache[cacheKey] = true }
                     return true
                 }
             }
@@ -689,7 +774,7 @@ class CodetableEnhancedInputEngine(
                         limit = BriefPrefixIndex.MAX_NATURAL_CONTINUATIONS
                     ).any { it.word == word && it.fullCode == fullCode }
                 ) {
-                    knownDictExistenceCache[cacheKey] = true
+                    synchronized(userWordsLock) { knownDictExistenceCache[cacheKey] = true }
                     return true
                 }
             }
@@ -713,7 +798,7 @@ class CodetableEnhancedInputEngine(
         } else {
             false
         }
-        knownDictExistenceCache[cacheKey] = existsInLiveRime
+        synchronized(userWordsLock) { knownDictExistenceCache[cacheKey] = existsInLiveRime }
         return existsInLiveRime
     }
 
@@ -741,7 +826,11 @@ class CodetableEnhancedInputEngine(
         // Pure string fallback when running through standard EngineResult.Commit
         return when (action) {
             is CommitAction.PlainText -> EngineResult.Commit(action.text, remainComposing)
-            is CommitAction.PairedText -> EngineResult.Commit(action.left + action.right, remainComposing)
+            is CommitAction.PairedText -> EngineResult.Commit(
+                text = action.left + action.right,
+                remainComposing = remainComposing,
+                cursorLeftOffset = action.right.length
+            )
             CommitAction.RepeatLastCommit -> EngineResult.Commit(coordinator.lastCommittedPreview, remainComposing)
             CommitAction.UndoLastCommit -> EngineResult.Consumed
             is CommitAction.CopyToClipboard -> {
@@ -752,6 +841,13 @@ class CodetableEnhancedInputEngine(
                 executeBuiltinCommand(action.commandType)
                 EngineResult.Consumed
             }
+            is CommitAction.OpenUrl,
+            is CommitAction.OpenLocalPath,
+            is CommitAction.OpenSystemTool,
+            is CommitAction.LaunchApp,
+            is CommitAction.EditorAction,
+            is CommitAction.EditorSequence -> EngineResult.Consumed
+            is CommitAction.ReplacePrefix -> handleCommitAction(action.replacement, feedToAutoLearn = false, remainComposing = remainComposing)
             is CommitAction.Composite -> {
                 val sb = StringBuilder()
                 for (step in action.steps) {
@@ -791,23 +887,51 @@ class CodetableEnhancedInputEngine(
             DirectCommandType.OPEN_HELP_ME_WRITE -> {
                 onOpenHelpMeWrite()
             }
+            DirectCommandType.OPEN_ASK_AI -> {
+                onOpenAskAi()
+            }
             DirectCommandType.TOGGLE_SINGLE_CHAR_MODE -> {
                 val enabled = coordinator.singleCharMode
                 onSingleCharModeChanged?.invoke(enabled)
                 onToast(if (enabled) "✓ 单字模式已开启 (odz)" else "✓ 单字模式已关闭 (odz)")
             }
+            DirectCommandType.OPEN_QUICK_ADD_WORD -> {
+                onToast("请在词库管理中添加自定义词条 (/jc)")
+            }
+            DirectCommandType.TRIGGER_DUAL_LOOKUP -> {
+                triggerDualLookup()
+            }
         }
     }
 
+    fun reloadContextTriggers() {
+        contextTriggerManager?.loadFromDisk()
+        coordinator.contextTriggerManager = contextTriggerManager
+        coordinator.reloadShadowRules()
+        reloadUserDictWordsCache(activeProfile.schemaId)
+    }
+
+    fun triggerDualLookup(targetCode: String = ContextTriggerDictManager.DEFAULT_DUAL_LOOKUP_CODE): EngineResult {
+        return dispatchOutcome(
+            outcome = coordinator.triggerDualLookup(targetCode),
+            commitSourceCode = targetCode
+        )
+    }
+
     private fun syncUiState() {
+        if (!coordinator.isComposing && currentMaxCandidates != RimeInputEngine.DEFAULT_PAGE_SIZE) {
+            currentMaxCandidates = RimeInputEngine.DEFAULT_PAGE_SIZE
+            rimeClient.pageSize = RimeInputEngine.DEFAULT_PAGE_SIZE
+        }
         val barState = CandidateBarViewModel.mapSnapshot(
             coordinator.snapshotUi(maxCandidates = currentMaxCandidates)
         )
+        val hasMore = barState.hasMore && currentMaxCandidates < RimeInputEngine.MAX_CANDIDATE_FETCH_LIMIT
         val next = EngineState(
             preedit = barState.preeditText,
             rawCode = barState.rawCode,
             candidates = barState.candidates,
-            hasMore = barState.hasMore,
+            hasMore = hasMore,
             isComposing = barState.isComposing,
             isOrqDateActive = barState.isOrqDateActive,
             orqDateOffsetDays = barState.orqDateOffsetDays

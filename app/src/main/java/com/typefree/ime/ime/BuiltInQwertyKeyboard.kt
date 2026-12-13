@@ -318,6 +318,7 @@ fun BuiltInQwertyKeyboard(
     onClearComposing: () -> Unit,
     onFlushComposingBeforeLayerSwitch: () -> Unit,
     onBackspace: () -> Unit,
+    onBackspaceRepeat: (Int) -> Unit = { onBackspace() },
     onSwipeUpBackspaceUndo: () -> Unit,
     backspaceSwipeUpClearEnabled: Boolean = false,
     onSwipeUpBackspaceClear: () -> Unit = {},
@@ -467,6 +468,7 @@ fun BuiltInQwertyKeyboard(
             KeyGestureActionType.UNDO_LAST -> onSwipeUpBackspaceUndo()
             KeyGestureActionType.REPEAT_LAST -> Unit
             KeyGestureActionType.EDITOR_SHORTCUT -> binding.editorShortcut?.let(onEditorShortcutAction)
+            KeyGestureActionType.HIDE_KEYBOARD -> onHideKeyboard()
         }
     }
 
@@ -768,6 +770,7 @@ fun BuiltInQwertyKeyboard(
 
                         QwertyRepeatingBackspaceKey(
                             onBackspace = onBackspace,
+                            onBackspaceRepeat = onBackspaceRepeat,
                             onSwipeUpAction = if (backspaceSwipeUpClearEnabled) onSwipeUpBackspaceClear else onSwipeUpBackspaceUndo,
                             onSwipeDownAction = onSwipeUpBackspaceUndo,
                             swipeUpBadge = if (backspaceSwipeUpClearEnabled) tr("清", "Clr", "清") else tr("撤", "Undo", "撤"),
@@ -865,6 +868,7 @@ fun BuiltInQwertyKeyboard(
 
                         QwertyRepeatingBackspaceKey(
                             onBackspace = onBackspace,
+                            onBackspaceRepeat = onBackspaceRepeat,
                             onSwipeUpAction = if (backspaceSwipeUpClearEnabled) onSwipeUpBackspaceClear else onSwipeUpBackspaceUndo,
                             onSwipeDownAction = onSwipeUpBackspaceUndo,
                             swipeUpBadge = if (backspaceSwipeUpClearEnabled) tr("清", "Clr", "清") else tr("撤", "Undo", "撤"),
@@ -2111,6 +2115,7 @@ private fun QwertyShiftKey(
 @Composable
 private fun QwertyRepeatingBackspaceKey(
     onBackspace: () -> Unit,
+    onBackspaceRepeat: (Int) -> Unit = { onBackspace() },
     onSwipeUpAction: () -> Unit,
     onSwipeDownAction: () -> Unit = {},
     swipeUpBadge: String = "撤",
@@ -2125,6 +2130,7 @@ private fun QwertyRepeatingBackspaceKey(
     val swipeThresholdPx = with(density) { 22.dp.toPx() }
 
     val currentOnBackspace by rememberUpdatedState(onBackspace)
+    val currentOnBackspaceRepeat by rememberUpdatedState(onBackspaceRepeat)
     val currentOnSwipeUpAction by rememberUpdatedState(onSwipeUpAction)
     val currentOnSwipeDownAction by rememberUpdatedState(onSwipeDownAction)
     var isHolding by remember { mutableStateOf(false) }
@@ -2147,9 +2153,11 @@ private fun QwertyRepeatingBackspaceKey(
                             delay(320L)
                             if (swipedVertical == BackspaceVerticalSwipe.NONE) {
                                 repeatStarted = true
+                                var tick = 0
                                 while (isActive && swipedVertical == BackspaceVerticalSwipe.NONE) {
+                                    tick++
                                     keyFeedback.onTouchFeedback(HapticTier.CURSOR_TICK, hostView, KeySoundType.DELETE, true)
-                                    currentOnBackspace()
+                                    currentOnBackspaceRepeat(tick)
                                     delay(48L)
                                 }
                             }

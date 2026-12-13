@@ -10,7 +10,8 @@ enum class KeyGestureActionType {
     REPEAT_LAST,
     EDITOR_SHORTCUT,
     T9_LETTER_STRIP,
-    SPACE_DEFAULT_HOLD
+    SPACE_DEFAULT_HOLD,
+    HIDE_KEYBOARD
 }
 
 data class KeyGestureBinding(
@@ -44,6 +45,7 @@ data class KeyGestureBinding(
             }
             type == KeyGestureActionType.T9_LETTER_STRIP -> "滑选"
             type == KeyGestureActionType.SPACE_DEFAULT_HOLD -> "语音"
+            type == KeyGestureActionType.HIDE_KEYBOARD -> "收起"
             else -> ""
         }
         return if (raw.length > maxChars) raw.take(maxChars) else raw
@@ -61,6 +63,7 @@ data class KeyGestureBinding(
             KeyGestureActionType.REPEAT_LAST -> "↻"
             KeyGestureActionType.T9_LETTER_STRIP -> "Aa"
             KeyGestureActionType.SPACE_DEFAULT_HOLD -> "🎙"
+            KeyGestureActionType.HIDE_KEYBOARD -> "⌄"
             KeyGestureActionType.EDITOR_SHORTCUT -> when (editorShortcut) {
                 EditorShortcutAction.SELECT_ALL -> "全"
                 EditorShortcutAction.CUT -> "剪"
@@ -71,7 +74,7 @@ data class KeyGestureBinding(
             KeyGestureActionType.COMMIT_TEXT -> when (text) {
                 "\t" -> "⇥"
                 "\u3000" -> "␣"
-                "……" -> "…"
+                "……", "..." -> "…"
                 "——" -> "—"
                 "：“" -> ":“"
                 else -> {
@@ -146,34 +149,66 @@ object KeyGestureConfig {
         isChinese: Boolean,
         @Suppress("UNUSED_PARAMETER") showNumberRow: Boolean = false
     ): KeyGestureProfile {
-        val swipeUp = linkedMapOf(
-            'q' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "：“", label = "：“"),
-            'w' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "？", label = "？"),
-            'e' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "（", label = "（"),
-            'r' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "）", label = "）"),
-            't' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "\t", label = "Tab"),
-            'y' to KeyGestureBinding(KeyGestureActionType.COMMIT_PAIRED, text = "《", rightText = "》", label = "《》"),
-            'u' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "『", label = "『"),
-            'i' to KeyGestureBinding(KeyGestureActionType.UNDO_LAST, label = "撤回"),
-            'o' to KeyGestureBinding(KeyGestureActionType.COMMIT_PAIRED, text = "「", rightText = "」", label = "「」"),
-            'p' to KeyGestureBinding(KeyGestureActionType.COMMIT_PAIRED, text = "『", rightText = "』", label = "『』"),
-            'a' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "！", label = "！"),
-            's' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "……", label = "……"),
-            'd' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "、", label = "、"),
-            'f' to KeyGestureBinding(KeyGestureActionType.REPEAT_LAST, label = "重复"),
-            'g' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "·", label = "·"),
-            'h' to KeyGestureBinding(KeyGestureActionType.COMMIT_PAIRED, text = "[", rightText = "]", label = "[]"),
-            'j' to KeyGestureBinding(KeyGestureActionType.COMMIT_PAIRED, text = "“", rightText = "”", label = "“”"),
-            'k' to KeyGestureBinding(KeyGestureActionType.COMMIT_PAIRED, text = "（", rightText = "）", label = "（）"),
-            'l' to KeyGestureBinding(KeyGestureActionType.COMMIT_PAIRED, text = "〔", rightText = "〕", label = "〔〕"),
-            'z' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "”", label = "”"),
-            'x' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "→", label = "→"),
-            'c' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "’", label = "’"),
-            'v' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "——", label = "——"),
-            'b' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "\u3000", label = "全角"),
-            'n' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "=", label = "="),
-            'm' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "@", label = "@")
-        )
+        val swipeUp = if (isChinese) {
+            linkedMapOf(
+                'q' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "：“", label = "：“"),
+                'w' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "？", label = "？"),
+                'e' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "（", label = "（"),
+                'r' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "）", label = "）"),
+                't' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "\t", label = "Tab"),
+                'y' to KeyGestureBinding(KeyGestureActionType.COMMIT_PAIRED, text = "《", rightText = "》", label = "《》"),
+                'u' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "『", label = "『"),
+                'i' to KeyGestureBinding(KeyGestureActionType.UNDO_LAST, label = "撤回"),
+                'o' to KeyGestureBinding(KeyGestureActionType.COMMIT_PAIRED, text = "「", rightText = "」", label = "「」"),
+                'p' to KeyGestureBinding(KeyGestureActionType.COMMIT_PAIRED, text = "『", rightText = "』", label = "『』"),
+                'a' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "！", label = "！"),
+                's' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "……", label = "……"),
+                'd' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "、", label = "、"),
+                'f' to KeyGestureBinding(KeyGestureActionType.REPEAT_LAST, label = "重复"),
+                'g' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "·", label = "·"),
+                'h' to KeyGestureBinding(KeyGestureActionType.COMMIT_PAIRED, text = "[", rightText = "]", label = "[]"),
+                'j' to KeyGestureBinding(KeyGestureActionType.COMMIT_PAIRED, text = "“", rightText = "”", label = "“”"),
+                'k' to KeyGestureBinding(KeyGestureActionType.COMMIT_PAIRED, text = "（", rightText = "）", label = "（）"),
+                'l' to KeyGestureBinding(KeyGestureActionType.COMMIT_PAIRED, text = "〔", rightText = "〕", label = "〔〕"),
+                'z' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "”", label = "”"),
+                'x' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "→", label = "→"),
+                'c' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "’", label = "’"),
+                'v' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "——", label = "——"),
+                'b' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "\u3000", label = "全角"),
+                'n' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "=", label = "="),
+                'm' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "@", label = "@")
+            )
+        } else {
+            // Issue #56 / #36: Dedicated half-width ASCII swipe-up defaults for English QWERTY mode
+            linkedMapOf(
+                'q' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = ":", label = ":"),
+                'w' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "?", label = "?"),
+                'e' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "(", label = "("),
+                'r' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = ")", label = ")"),
+                't' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "\t", label = "Tab"),
+                'y' to KeyGestureBinding(KeyGestureActionType.COMMIT_PAIRED, text = "<", rightText = ">", label = "<>"),
+                'u' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "{", label = "{"),
+                'i' to KeyGestureBinding(KeyGestureActionType.UNDO_LAST, label = "撤回"),
+                'o' to KeyGestureBinding(KeyGestureActionType.COMMIT_PAIRED, text = "{", rightText = "}", label = "{}"),
+                'p' to KeyGestureBinding(KeyGestureActionType.COMMIT_PAIRED, text = "'", rightText = "'", label = "''"),
+                'a' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "!", label = "!"),
+                's' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "...", label = "..."),
+                'd' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "/", label = "/"),
+                'f' to KeyGestureBinding(KeyGestureActionType.REPEAT_LAST, label = "重复"),
+                'g' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = ".", label = "."),
+                'h' to KeyGestureBinding(KeyGestureActionType.COMMIT_PAIRED, text = "[", rightText = "]", label = "[]"),
+                'j' to KeyGestureBinding(KeyGestureActionType.COMMIT_PAIRED, text = "\"", rightText = "\"", label = "\"\""),
+                'k' to KeyGestureBinding(KeyGestureActionType.COMMIT_PAIRED, text = "(", rightText = ")", label = "()"),
+                'l' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = ";", label = ";"),
+                'z' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "\"", label = "\""),
+                'x' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "_", label = "_"),
+                'c' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "'", label = "'"),
+                'v' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "-", label = "-"),
+                'b' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "\\", label = "\\"),
+                'n' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "=", label = "="),
+                'm' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "@", label = "@")
+            )
+        }
 
         val longPress = linkedMapOf(
             'q' to KeyGestureBinding(KeyGestureActionType.COMMIT_TEXT, text = "1", label = "1"),

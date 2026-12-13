@@ -314,6 +314,11 @@ class AppRepository(
             } else {
                 null
             }
+            val resolvedPinyinTypoCorrectionEnabled = if (raw.contains("\"pinyinTypoCorrectionEnabled\"")) {
+                parsed.pinyinTypoCorrectionEnabled
+            } else {
+                true
+            }
             val resolvedEnglishPrefixVetoEnabled = if (raw.contains("\"englishPrefixVetoEnabled\"")) {
                 parsed.englishPrefixVetoEnabled
             } else {
@@ -557,6 +562,8 @@ class AppRepository(
                 liveWriteToEditor = resolvedLiveWriteToEditor,
                 inputScheme = resolvedInputScheme,
                 doublePinyinLayout = parsed.doublePinyinLayout ?: DoublePinyinLayout.FLYPY,
+                fuzzyPinyinConfig = (parsed.fuzzyPinyinConfig ?: FuzzyPinyinConfig()).normalized(),
+                pinyinTypoCorrectionEnabled = resolvedPinyinTypoCorrectionEnabled,
                 fixedCandidateOrder = resolvedFixedCandidateOrder,
                 englishPrefixVetoEnabled = resolvedEnglishPrefixVetoEnabled,
                 codetableAutoEncodeEnabled = resolvedCodetableAutoEncodeEnabled,

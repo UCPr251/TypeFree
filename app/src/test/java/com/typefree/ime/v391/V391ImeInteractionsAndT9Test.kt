@@ -655,11 +655,27 @@ class V391ImeInteractionsAndT9Test {
         )
         engine.clear()
 
-        // Bare `/` lists coded snippets first, followed by uncoded common phrases
+        // Bare `/` shows self-discovery built-in quick menu first, then coded snippets, followed by uncoded phrases
         engine.onKey(com.typefree.ime.ime.engine.KeyInput.CharKey('/'))
+        val bareSlashCandidates = engine.state.value.candidates
+        assertTrue(
+            "Bare `/` should include built-in /rq date self-discovery item",
+            bareSlashCandidates.any { it.codeHint.startsWith("/rq") }
+        )
+        assertTrue(
+            "Bare `/` should include built-in /sj time self-discovery item",
+            bareSlashCandidates.any { it.codeHint.startsWith("/sj") }
+        )
+        assertTrue(
+            "Bare `/` should include built-in /ai quick command",
+            bareSlashCandidates.any { it.codeHint == "/ai" }
+        )
+        val userSnippetSlice = bareSlashCandidates
+            .map { it.text }
+            .filter { it in setOf("dev@typefree.space", "北京市海淀区中关村", "这是一条无编码常用语") }
         assertEquals(
             listOf("dev@typefree.space", "北京市海淀区中关村", "这是一条无编码常用语"),
-            engine.state.value.candidates.map { it.text }
+            userSnippetSlice
         )
 
         // Typing `9` (`WXYZ`) then `9` (`WXYZ`) under `/` matches `/yx` ("dev@typefree.space")

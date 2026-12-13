@@ -33,6 +33,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,10 +72,12 @@ import com.typefree.ime.ime.expression.SymbolItem
 import com.typefree.ime.ui.components.TypeFreeIcons
 import com.typefree.ime.ui.theme.LocalTypeFreeKeyboardPalette
 import com.typefree.ime.ui.theme.TypeFreeEmerald
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Compact host adapter keeping `KeyboardScreen.kt` strictly under the 650-line architecture guard.
@@ -139,6 +142,16 @@ fun ExpressionSymbolPanel(
     var isSearchStripOpen by remember { mutableStateOf(false) }
     var activeSearchQuery by remember { mutableStateOf("") }
     var skinTonePopupItem by remember { mutableStateOf<EmojiItem?>(null) }
+    var emojiCatalogReady by remember { mutableStateOf(ExpressionCatalog.isEmojiCatalogLoaded()) }
+
+    LaunchedEffect(activeTab) {
+        if (activeTab == ExpressionTab.EMOJI && !emojiCatalogReady) {
+            withContext(Dispatchers.IO) {
+                ExpressionCatalog.preloadEmojiCatalog()
+            }
+            emojiCatalogReady = true
+        }
+    }
 
     val glyphSupportCache = remember { HashMap<String, Boolean>(256) }
     val glyphPaint = remember { Paint() }
@@ -150,15 +163,25 @@ fun ExpressionSymbolPanel(
         }
     }
 
-    val visibleEmojis = remember(activeEmojiCat, activeSearchQuery, recentEmojis) {
-        val raw = if (activeSearchQuery.isNotBlank()) {
-            ExpressionCatalog.searchEmojis(activeSearchQuery)
-        } else if (activeEmojiCat == EmojiCategory.RECENT) {
-            ExpressionCatalog.resolveRecentEmojis(recentEmojis)
+    val visibleEmojis = remember(
+        activeTab,
+        activeEmojiCat,
+        activeSearchQuery,
+        recentEmojis,
+        emojiCatalogReady
+    ) {
+        if (activeTab != ExpressionTab.EMOJI || !emojiCatalogReady) {
+            emptyList()
         } else {
-            ExpressionCatalog.EMOJIS_BY_CATEGORY[activeEmojiCat].orEmpty()
+            val raw = if (activeSearchQuery.isNotBlank()) {
+                ExpressionCatalog.searchEmojis(activeSearchQuery)
+            } else if (activeEmojiCat == EmojiCategory.RECENT) {
+                ExpressionCatalog.resolveRecentEmojis(recentEmojis)
+            } else {
+                ExpressionCatalog.EMOJIS_BY_CATEGORY[activeEmojiCat].orEmpty()
+            }
+            ExpressionCatalog.filterSupportedEmojis(raw, isGlyphSupported)
         }
-        ExpressionCatalog.filterSupportedEmojis(raw, isGlyphSupported)
     }
 
     Column(
@@ -355,7 +378,18 @@ fun ExpressionSymbolPanel(
                             items = visibleEmojis,
                             key = { "${activeEmojiCat.name}_${activeSearchQuery}_${it.glyph}" }
                         ) { item ->
-                            val displayGlyph = ExpressionCatalog.resolveDisplayGlyph(item, skinTonePrefs)
+                            val baseGlyph = ExpressionCatalog.resolveBaseGlyph(item.glyph) ?: item.glyph
+                            val hasSavedVariant =
+                                item.glyph != baseGlyph || skinTonePrefs.containsKey(baseGlyph)
+                            val displayGlyph = if (hasSavedVariant) {
+                                ExpressionCatalog.resolveDisplayGlyph(
+                                    item = item,
+                                    skinTonePrefs = skinTonePrefs,
+                                    isGlyphSupported = isGlyphSupported
+                                )
+                            } else {
+                                item.glyph
+                            }
                             val hasSkins = item.skinVariants.isNotEmpty()
                             Box(
                                 modifier = Modifier
@@ -370,7 +404,7 @@ fun ExpressionSymbolPanel(
                                                 KeySoundType.STANDARD,
                                                 true
                                             )
-                                            onCommitEmoji(displayGlyph, if (hasSkins) item.glyph else null)
+                                            onCommitEmoji(displayGlyph, if (hasSkins) baseGlyph else null)
                                         },
                                         onLongClick = if (hasSkins) {
                                             {
@@ -420,11 +454,18 @@ fun ExpressionSymbolPanel(
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(palette.keyPopupBg)
                                 .border(1.dp, palette.keyBorder, RoundedCornerShape(14.dp))
+                                .horizontalScroll(rememberScrollState())
                                 .padding(horizontal = 8.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            activeSkinItem.skinVariants.forEach { variant ->
+                            val baseGlyph = ExpressionCatalog.resolveBaseGlyph(activeSkinItem.glyph)
+                                ?: activeSkinItem.glyph
+                            val skinOptions = ExpressionCatalog.filterSupportedEmojiVariants(
+                                item = activeSkinItem,
+                                hasGlyph = isGlyphSupported
+                            )
+                            skinOptions.forEach { variant ->
                                 Box(
                                     modifier = Modifier
                                         .size(34.dp)
@@ -437,7 +478,7 @@ fun ExpressionSymbolPanel(
                                                 true
                                             )
                                             skinTonePopupItem = null
-                                            onCommitEmoji(variant, activeSkinItem.glyph)
+                                            onCommitEmoji(variant, baseGlyph)
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {

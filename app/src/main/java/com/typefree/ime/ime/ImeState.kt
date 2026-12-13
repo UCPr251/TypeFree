@@ -938,6 +938,20 @@ object ImeLogic {
     }
 
     /**
+     * Progressive character deletion step per repeat tick while holding Backspace inside an active
+     * IME composing buffer (T9 / Pinyin / Shuangpin):
+     * - Ticks 1..6 (~0.3s): 1 digit/letter per tick for surgical single-character edits;
+     * - Ticks 7..14 (~0.4s): 3 digits/letters per tick (~1 Pinyin syllable per tick);
+     * - Ticks 15+ (>1.1s total hold): 8 digits/letters per tick (~2–3 syllables per tick),
+     *   clearing a 64-digit T9 buffer in < 0.9s with a single Rime recomputation per tick.
+     */
+    fun computeComposingBackspaceStep(repeatTick: Int): Int = when {
+        repeatTick <= 6 -> 1
+        repeatTick <= 14 -> 3
+        else -> 8
+    }
+
+    /**
      * Builds an [UndoSnapshot] for restoring editor state on 1-tap Undo.
      */
     fun createUndoSnapshot(

@@ -164,6 +164,21 @@ object TypeFreeIcons {
         }.build()
     }
 
+    val ChevronLeft: ImageVector by lazy {
+        ImageVector.Builder("ChevronLeft", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(15f, 6f)
+                lineTo(9f, 12f)
+                lineTo(15f, 18f)
+            }
+        }.build()
+    }
+
     val KeyboardGrid: ImageVector by lazy {
         ImageVector.Builder("KeyboardGrid", 24.dp, 24.dp, 24f, 24f).apply {
             path(
@@ -859,6 +874,75 @@ object TypeFreeIcons {
                 arcTo(6.5f, 6.5f, 0f, isMoreThanHalf = true, isPositiveArc = false, 11f, 4.5f)
                 moveTo(16f, 16f)
                 lineTo(20.2f, 20.2f)
+            }
+        }.build()
+    }
+
+    /** Unmistakable Import-into-Tray icon (downward arrow into rounded open tray) for Scan/Import entry. */
+    val TrayImport: ImageVector by lazy {
+        ImageVector.Builder("TrayImport", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 2.2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                // Open U-shaped import tray at bottom
+                moveTo(4f, 14.5f)
+                lineTo(4f, 18.2f)
+                curveTo(4f, 19.4f, 5.0f, 20.4f, 6.2f, 20.4f)
+                lineTo(17.8f, 20.4f)
+                curveTo(19.0f, 20.4f, 20f, 19.4f, 20f, 18.2f)
+                lineTo(20f, 14.5f)
+                // Downward arrow stem & chevron pointing into tray
+                moveTo(12f, 3.6f)
+                lineTo(12f, 14.8f)
+                moveTo(7.8f, 10.6f)
+                lineTo(12f, 14.8f)
+                lineTo(16.2f, 10.6f)
+            }
+        }.build()
+    }
+
+    /** Symmetric Export-from-Tray icon (upward arrow out of rounded open tray) paired with [TrayImport]. */
+    val TrayExport: ImageVector by lazy {
+        ImageVector.Builder("TrayExport", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 2.2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                // Open U-shaped tray at bottom
+                moveTo(4f, 14.5f)
+                lineTo(4f, 18.2f)
+                curveTo(4f, 19.4f, 5.0f, 20.4f, 6.2f, 20.4f)
+                lineTo(17.8f, 20.4f)
+                curveTo(19.0f, 20.4f, 20f, 19.4f, 20f, 18.2f)
+                lineTo(20f, 14.5f)
+                // Upward arrow stem & chevron lifting out of tray
+                moveTo(12f, 14.8f)
+                lineTo(12f, 3.6f)
+                moveTo(7.8f, 7.8f)
+                lineTo(12f, 3.6f)
+                lineTo(16.2f, 7.8f)
+            }
+        }.build()
+    }
+
+    /** Crisp horizontal three-dot overflow icon for secondary card menus. */
+    val MoreHoriz: ImageVector by lazy {
+        ImageVector.Builder("MoreHoriz", 24.dp, 24.dp, 24f, 24f).apply {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(6.0f, 10.3f)
+                arcTo(1.7f, 1.7f, 0f, true, true, 5.99f, 10.3f)
+                close()
+                moveTo(12.0f, 10.3f)
+                arcTo(1.7f, 1.7f, 0f, true, true, 11.99f, 10.3f)
+                close()
+                moveTo(18.0f, 10.3f)
+                arcTo(1.7f, 1.7f, 0f, true, true, 17.99f, 10.3f)
+                close()
             }
         }.build()
     }

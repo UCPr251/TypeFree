@@ -82,6 +82,8 @@ object ApiConfigBackupHelper {
         "liveWriteToEditor",
         "inputScheme",
         "doublePinyinLayout",
+        "fuzzyPinyinConfig",
+        "pinyinTypoCorrectionEnabled",
         "fixedCandidateOrder",
         "codetableFiveKeyBottomRow",
         "xiaoheDirectCommandsEnabled",
@@ -1065,6 +1067,34 @@ object ApiConfigBackupHelper {
                     ?: existingSettings.liveWriteToEditor,
                 inputScheme = mergedInputScheme,
                 doublePinyinLayout = mergedDoublePinyinLayout,
+                fuzzyPinyinConfig = rootObj.optObject("fuzzyPinyinConfig")?.let { fObj ->
+                    val prev = existingSettings.fuzzyPinyinConfig
+                    val importedDismissed = fObj.optStringArray("dismissedPairs")
+                        ?.map { it.trim() }
+                        ?.filter { it.isNotEmpty() }
+                        ?.toSet()
+                    com.typefree.ime.data.FuzzyPinyinConfig(
+                        enabled = fObj.optBoolean("enabled") ?: prev.enabled,
+                        zhZ = fObj.optBoolean("zhZ") ?: prev.zhZ,
+                        chC = fObj.optBoolean("chC") ?: prev.chC,
+                        shS = fObj.optBoolean("shS") ?: prev.shS,
+                        nL = fObj.optBoolean("nL") ?: prev.nL,
+                        fH = fObj.optBoolean("fH") ?: prev.fH,
+                        rL = fObj.optBoolean("rL") ?: prev.rL,
+                        anAng = fObj.optBoolean("anAng") ?: prev.anAng,
+                        enEng = fObj.optBoolean("enEng") ?: prev.enEng,
+                        inIng = fObj.optBoolean("inIng") ?: prev.inIng,
+                        ianIang = fObj.optBoolean("ianIang") ?: prev.ianIang,
+                        uanUang = fObj.optBoolean("uanUang") ?: prev.uanUang,
+                        dismissedPairs = if (importedDismissed != null) {
+                            prev.safeDismissedPairs() + importedDismissed
+                        } else {
+                            prev.safeDismissedPairs()
+                        }
+                    )
+                } ?: existingSettings.fuzzyPinyinConfig.normalized(),
+                pinyinTypoCorrectionEnabled = rootObj.optBoolean("pinyinTypoCorrectionEnabled")
+                    ?: existingSettings.pinyinTypoCorrectionEnabled,
                 fixedCandidateOrder = mergedFixedOrder,
                 codetableFiveKeyBottomRow = rootObj.optBoolean("codetableFiveKeyBottomRow")
                     ?: existingSettings.codetableFiveKeyBottomRow,

@@ -660,6 +660,7 @@ fun SharedSnippetEntryCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SharedSnippetEditorDialog(
     initialSnippet: SnippetEntry?,
@@ -708,8 +709,65 @@ fun SharedSnippetEditorDialog(
                     maxLines = 6,
                     shape = RoundedCornerShape(12.dp),
                     label = { Text(tr("常用语正文 *", "Phrase Content *", "常用語內文 *")) },
-                    placeholder = { Text(tr("输入要点选粘贴或触发上屏的完整内容…", "Enter the full text to paste or expand…", "輸入要點選貼上或觸發上屏的完整內容…")) }
+                    placeholder = { Text(tr("输入常用语内容，可点按下方芯片插入动态变量", "Type phrase text, or tap a chip below for dynamic variables", "輸入常用語內容，可點按下方標籤插入動態變數")) }
                 )
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = tr(
+                            "快捷插入动态变量（输出时自动展开）",
+                            "Quick-insert dynamic variables (auto-expanded on output)",
+                            "快捷插入動態變數（輸出時自動展開）"
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val quickVars = listOf(
+                            "{{date}}" to tr("日期", "Date", "日期"),
+                            "{{time}}" to tr("时间", "Time", "時間"),
+                            "{{lunar}}" to tr("农历", "Lunar", "農曆"),
+                            "{{clipboard}}" to tr("剪贴板", "Clipboard", "剪貼簿"),
+                            "{{cursor}}" to tr("光标居中", "Cursor", "游標置中")
+                        )
+                        quickVars.forEach { (token, label) ->
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { expandedContent += token },
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                            ) {
+                                Text(
+                                    text = "+ $label",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = tr(
+                            "支持 {{date}} / {{time}} / {{lunar}} / {{clipboard}}，{{cursor}} 可定位落位光标；键盘空缓冲敲 / 即可展开常用语菜单。",
+                            "Supports {{date}}, {{time}}, {{lunar}}, {{clipboard}}, and {{cursor}} caret placement; type / on an empty buffer to open the phrase menu.",
+                            "支援 {{date}} / {{time}} / {{lunar}} / {{clipboard}}，{{cursor}} 可定位落位游標；鍵盤空緩衝敲 / 即可展開常用語選單。"
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                        lineHeight = 16.sp
+                    )
+                }
 
                 OutlinedTextField(
                     value = title,
@@ -718,7 +776,7 @@ fun SharedSnippetEditorDialog(
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     label = { Text(tr("备注名称（选填）", "Label (optional)", "備註名稱（選填）")) },
-                    placeholder = { Text(tr("如：工作邮箱、默认收货地址", "e.g. Work Email, Shipping Address", "如：工作信箱、預設收件地址")) }
+                    placeholder = { Text(tr("如：工作邮箱、默认收货地址、自定义日期", "e.g. Work Email, Shipping Address, Custom Date", "如：工作信箱、預設收件地址、自訂日期")) }
                 )
 
                 OutlinedTextField(
@@ -727,8 +785,8 @@ fun SharedSnippetEditorDialog(
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
-                    label = { Text(tr("编码快捷码（选填，如 `/yx`、`/dz`）", "Shortcut Code (optional, e.g. `/yx`, `/dz`)", "編碼快捷碼（選填，如 `/yx`、`/dz`）")) },
-                    placeholder = { Text(tr("留空仅在面板点选；填 /yx 后九键敲 /99 也能出", "Leave blank for tap-only; /yx also matches /99 on 9-key", "留空僅在面板點選；填 /yx 後九鍵敲 /99 也能出")) },
+                    label = { Text(tr("编码快捷码（选填，如 /yx、/rq、/orq）", "Shortcut Code (optional, e.g. /yx, /rq, /orq)", "編碼快捷碼（選填，如 /yx、/rq、/orq）")) },
+                    placeholder = { Text(tr("留空仅在面板点选；填 /rq 或 /orq 可置顶自定义日期格式", "Leave blank for tap-only; /rq or /orq overrides #1 date format", "留空僅在面板點選；填 /rq 或 /orq 可置頂自訂日期格式")) },
                     supportingText = if (normCode.isNotEmpty()) {
                         {
                             val suffix = if (t9Digits.isNotEmpty()) "（九键敲 $t9Digits）" else ""

@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InlineSuggestionsRequest
@@ -152,6 +153,7 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
             TypeFreeApp.instance.rimeDataManager.isSchemeHandledByEnhancedEngine(scheme)
         }
         typingController.onUndoRequested = { performUndo() }
+        typingController.onHideKeyboardRequested = { hideKeyboardSelf() }
         typingController.reverseLookupMapProvider = {
             TypeFreeApp.instance.rimeDataManager.activeReverseLookupMap
         }
@@ -237,6 +239,7 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
                     typingController.codetableEnhancedEngine?.let { eng ->
                         eng.reloadUserDictWordsCache()
                         eng.reloadShadowRules()
+                        eng.reloadContextTriggers()
                         applyCodetableV362Settings(eng, repository.settings.value)
                     }
                     syncCodetableUiFlags()
@@ -319,13 +322,10 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
                 }
                 val prevSetting = lastFlypySetting
                 lastFlypySetting = currentSettings.flypyEnabled
-                if (prevSetting != null && prevSetting != currentSettings.flypyEnabled) {
+                if (prevSetting != null && prevSetting != currentSettings.flypyEnabled && !currentSettings.rememberLastKeyboardMode) {
                     typingController.resetComposing()
                     val isPwd = ImeLogic.isPasswordEditorInputType(_imeState.value.currentInputType)
                     val nextChinese = currentSettings.flypyEnabled && !isPwd
-                    if (currentSettings.flypyEnabled) {
-                        repository.updateSettings { s -> s.copy(lastQwertyIsChinese = true) }
-                    }
                     _imeState.update {
                         it.copy(
                             isFlypyChineseMode = nextChinese,
@@ -442,6 +442,7 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
         }
         typingController.codetableEnhancedEngine?.let { eng ->
             eng.reloadShadowRules()
+            eng.reloadContextTriggers()
             eng.reloadUserDictWordsCache()
         }
         syncCodetableUiFlags()
@@ -502,7 +503,8 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
             settings = settingsSnap,
             isLandscape = isLandscape,
             screenWidthDp = cfg.screenWidthDp,
-            systemFontScale = cfg.fontScale
+            systemFontScale = cfg.fontScale,
+            screenHeightDp = cfg.screenHeightDp
         )
         val dm = resources.displayMetrics
         val rawInputType = currentInputEditorInfo?.inputType ?: _imeState.value.currentInputType
@@ -540,8 +542,15 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
     override fun onInlineSuggestionsResponse(response: InlineSuggestionsResponse): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
         val settingsSnap = repository.settings.value
-        val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        val metrics = KeyboardMetrics.fromSettings(settingsSnap, isLandscape = isLandscape)
+        val cfg = resources.configuration
+        val isLandscape = cfg.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val metrics = KeyboardMetrics.fromSettings(
+            settings = settingsSnap,
+            isLandscape = isLandscape,
+            screenWidthDp = cfg.screenWidthDp,
+            systemFontScale = cfg.fontScale,
+            screenHeightDp = cfg.screenHeightDp
+        )
         val dm = resources.displayMetrics
         return inlineAutofillController.onInlineSuggestionsResponse(
             response = response,
@@ -846,6 +855,7 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
 
         val resolvedBottomLiftDp = settings.resolvedBottomLiftDp()
         val screenWidthDp = configuration.screenWidthDp
+        val screenHeightDp = configuration.screenHeightDp
         val systemFontScale = configuration.fontScale
         val keyboardMetrics = remember(
             settings.keyboardHeightLevel,
@@ -854,13 +864,15 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
             settings.candidateFontScale,
             isLandscape,
             screenWidthDp,
+            screenHeightDp,
             systemFontScale
         ) {
             KeyboardMetrics.fromSettings(
                 settings = settings,
                 isLandscape = isLandscape,
                 screenWidthDp = screenWidthDp,
-                systemFontScale = systemFontScale
+                systemFontScale = systemFontScale,
+                screenHeightDp = screenHeightDp
             )
         }
 
@@ -991,6 +1003,7 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
             is ImeUiAction.SelectPassiveMath -> typingController.selectPassiveMath(action.result)
             is ImeUiAction.SelectEnglishSuggestion -> typingController.selectEnglishSuggestion(action.word)
             is ImeUiAction.CommitText -> commitDirectText(action.text, recordUndo = true, markManualEdit = true)
+            is ImeUiAction.CommitCommonPhrase -> commitExpandedCommonPhrase(action.template)
             is ImeUiAction.CommitQwertyChar -> typingController.commitQwertyChar(action.char)
             is ImeUiAction.CommaOrPeriodKey -> typingController.handleCommaOrPeriodKey(action.isComma)
             ImeUiAction.ToggleFlypyLanguageMode -> typingController.toggleFlypyLanguageMode()
@@ -1040,6 +1053,7 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
             is ImeUiAction.MoveCursorByChars -> typingController.moveCursorByChars(action.delta)
             ImeUiAction.InsertSpace -> typingController.insertSpace()
             ImeUiAction.Backspace -> typingController.deleteBackward()
+            is ImeUiAction.BackspaceRepeat -> typingController.deleteBackward(repeatTick = action.repeatTick)
             ImeUiAction.EnterOrNewline -> performEnterOrNewline()
             ImeUiAction.HideKeyboard -> hideKeyboardSelf()
             ImeUiAction.SwitchKeyboard -> switchKeyboard()
@@ -1232,6 +1246,152 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
             }
         }
         syncCurrentEditorText()
+    }
+
+    override fun commitTextWithCursorOffset(
+        text: String,
+        cursorLeftOffset: Int,
+        recordUndo: Boolean,
+        markManualEdit: Boolean,
+        playFeedback: Boolean
+    ) {
+        val clampedLeft = cursorLeftOffset.coerceIn(0, text.length)
+        if (clampedLeft <= 0) {
+            commitDirectText(text, recordUndo, markManualEdit, playFeedback)
+            return
+        }
+        if (playFeedback) {
+            performKeyFeedback(strong = false)
+        }
+        val ic = currentInputConnection ?: return
+        val existingSelection = readSelectedTextSafely()
+        val leftLen = text.length - clampedLeft
+        val rightPart = text.substring(leftLen)
+        val cursorBefore = runCatching {
+            ic.getExtractedText(ExtractedTextRequest(), 0)?.selectionStart?.takeIf { it >= 0 }
+        }.getOrNull()
+        ic.beginBatchEdit()
+        ic.commitText(text, 1)
+        val cursorAfter = runCatching {
+            ic.getExtractedText(ExtractedTextRequest(), 0)?.selectionStart?.takeIf { it >= 0 }
+        }.getOrNull()
+        val targetCursor: Int? = when {
+            cursorBefore != null && cursorAfter != null &&
+                cursorAfter != cursorBefore && cursorAfter >= rightPart.length ->
+                cursorAfter - rightPart.length
+            cursorBefore != null ->
+                cursorBefore + leftLen
+            cursorAfter != null && cursorAfter >= text.length ->
+                cursorAfter - rightPart.length
+            else -> null
+        }
+        if (targetCursor != null && targetCursor >= 0) {
+            runCatching { ic.setSelection(targetCursor, targetCursor) }
+        } else {
+            val steps = rightPart.codePointCount(0, rightPart.length).coerceAtLeast(1)
+            repeat(steps) {
+                runCatching {
+                    ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT))
+                    ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_LEFT))
+                }
+            }
+        }
+        ic.endBatchEdit()
+
+        if (text.isNotBlank()) {
+            typingController.recordExternalCommit(text)
+        }
+        if (markManualEdit) {
+            recordManualEditTouch()
+            recordKeyboardCommitStatsIfEligible(text)
+        }
+        if (recordUndo) {
+            val undo = ImeLogic.createUndoSnapshot(
+                committedText = text,
+                replacedSelection = existingSelection
+            )
+            pushUndoSnapshot(undo)
+            _imeState.update {
+                it.copy(
+                    undoSnapshot = undoStack.firstOrNull(),
+                    rawSelectedText = "",
+                    ignoreSelectionForThisTurn = false
+                )
+            }
+        }
+        syncCurrentEditorText()
+    }
+
+    override fun executeDirectCommand(commandType: DirectCommandType) {
+        when (commandType) {
+            DirectCommandType.OPEN_HELP_ME_WRITE -> openHelpMeWriteFromCommand()
+            DirectCommandType.OPEN_ASK_AI -> voiceController.openAskAiCardPanel()
+            DirectCommandType.OPEN_QUICK_ADD_WORD -> {
+                if (typingController.activeEngine is CodetableEnhancedInputEngine) {
+                    typingController.togglePhraseRecording()
+                } else {
+                    com.typefree.ime.ui.screens.ClipboardAndPhrasesNavigator.openInHostApp(
+                        context = this,
+                        editPhraseId = com.typefree.ime.ui.screens.ClipboardAndPhrasesNavigator.EDIT_ID_NEW,
+                        fromBackgroundService = true
+                    )
+                }
+            }
+            DirectCommandType.TOGGLE_SIMPLIFICATION -> {
+                val dm = TypeFreeApp.instance.rimeDataManager
+                val next = !dm.rimeBridge.getOption("simplification")
+                dm.rimeBridge.setOption("simplification", next)
+                showQuickActionToast(if (next) "繁體中文模式" else "简体中文模式")
+            }
+            DirectCommandType.TOGGLE_SINGLE_CHAR_MODE -> toggleSingleCharMode()
+            DirectCommandType.TOGGLE_FULL_CODE_DICT -> {
+                val dm = TypeFreeApp.instance.rimeDataManager
+                val next = typingController.codetableEnhancedEngine
+                    ?.subDictToggleManager
+                    ?.toggleFullCodeDict(dm.activeSchemaProfile.schemaId) ?: false
+                showQuickActionToast(if (next) "✓ 全码字词库已开启" else "✓ 全码字词库已关闭")
+            }
+            DirectCommandType.TOGGLE_ASCII_PUNCT -> {
+                val dm = TypeFreeApp.instance.rimeDataManager
+                val next = !dm.rimeBridge.getOption("ascii_punct")
+                dm.rimeBridge.setOption("ascii_punct", next)
+                showQuickActionToast(if (next) "英文标点 (.)" else "中文标点 (。)")
+            }
+            DirectCommandType.TRIGGER_DUAL_LOOKUP -> {
+                typingController.codetableEnhancedEngine?.triggerDualLookup()
+            }
+        }
+    }
+
+    private fun commitExpandedCommonPhrase(template: String) {
+        if (template.isEmpty()) return
+        if (com.typefree.ime.data.SnippetMatcher.isDesktopOnlySnippetContent(template)) return
+        if (_imeState.value.isFlypyComposing) {
+            typingController.resetComposing()
+        }
+        freshClipBannerJob?.cancel()
+        _imeState.update { it.copy(freshClipboardBannerItem = null) }
+        val curr = _imeState.value
+        val isPrivate = repository.settings.value.manualIncognitoMode ||
+            curr.isIncognitoMode ||
+            ImeLogic.isPasswordEditorInputType(curr.currentInputType)
+        val clip = if (isPrivate) "" else readSystemClipboardText()
+        val expanded = com.typefree.ime.data.SnippetMatcher.expandPhraseTemplate(
+            template = template,
+            clipboardText = clip,
+            incognito = isPrivate
+        )
+        if (expanded.text.isEmpty()) return
+        val leftOffset = if (expanded.hasCursorMarker) expanded.rightPart.length else 0
+        commitTextWithCursorOffset(
+            text = expanded.text,
+            cursorLeftOffset = leftOffset,
+            recordUndo = true,
+            markManualEdit = true,
+            playFeedback = true
+        )
+        val lang = AppStrings.resolveLang(repository.settings.value.appLanguage)
+        showQuickActionToast(AppStrings.pick(lang, "✓ 已插入常用语", "✓ Inserted phrase", "✓ 已插入常用語"))
     }
 
     override fun currentEditorFieldId(): Int = currentEditorFieldId
@@ -1956,7 +2116,6 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
             it.copy(
                 inputScheme = scheme,
                 doublePinyinLayout = dpLayout,
-                flypyEnabled = true,
                 lastQwertyIsChinese = true
             )
         }
@@ -2136,6 +2295,8 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
                 when (cmd) {
                     DirectCommandType.OPEN_HELP_ME_WRITE ->
                         openHelpMeWriteFromCommand()
+                    DirectCommandType.OPEN_ASK_AI ->
+                        voiceController.openAskAiCardPanel()
                     DirectCommandType.TOGGLE_FULL_CODE_DICT -> {
                         val next = typingController.codetableEnhancedEngine
                             ?.subDictToggleManager
@@ -2157,6 +2318,12 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
                         _imeState.update { it.copy(singleCharModeEnabled = enabled) }
                         showQuickActionToast(if (enabled) "✓ 单字模式已开启 (odz)" else "✓ 单字模式已关闭 (odz)")
                     }
+                    DirectCommandType.OPEN_QUICK_ADD_WORD -> {
+                        showQuickActionToast("请在词库管理中添加自定义词条 (/jc)")
+                    }
+                    DirectCommandType.TRIGGER_DUAL_LOOKUP -> {
+                        typingController.codetableEnhancedEngine?.triggerDualLookup()
+                    }
                 }
             },
             onAutoLearnEligibleCommit = { recordManualEditTouch() },
@@ -2175,10 +2342,12 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
             briefIndex = dm.activeBriefIndex,
             reverseLookupMap = dm.activeReverseLookupMap,
             schemaDir = dm.sharedDir,
+            userDir = dm.userDir,
             clipboardReader = { readSystemClipboardText() },
             commitExecutor = executor,
             onToast = { msg -> showQuickActionToast(msg) },
             onOpenHelpMeWrite = { openHelpMeWriteFromCommand() },
+            onOpenAskAi = { voiceController.openAskAiCardPanel() },
             onAsyncReloadSchema = { schemaId ->
                 serviceScope.launch(Dispatchers.IO) {
                     dm.rimeBridge.deploy(schemaId)

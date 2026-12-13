@@ -4,6 +4,21 @@ All notable releases of **TypeFree** are documented here. For binary downloads a
 
 ---
 
+## v4.0.8
+
+- **T9 Long-Sentence Smoothness, 1,200-Candidate Pagination & T9 Slash Commands (Shared Open-Source Core & Official Full Edition)**
+  - Expanded candidate grid pagination from a fixed 60-item ceiling to 80 initial + 80-item steps up to 1,200 candidates (`祎` and other lower-frequency homophones now reachable), auto-resetting to compact window on collapse.
+  - Tuned T9 octagram beam width, expanded `spelling_hints` to 64, eliminated redundant JNI `getContext` calls, and added reversible 28-digit sliding clause checkpoints plus 3-tier progressive Backspace acceleration (`1 -> 3 -> 8` chars/tick while composing).
+  - Enabled T9 numeric `/77` (`/rq`), `/75` (`/sj`), `/65` (`/nl`), `/97` (`/xq`), `/24` (`/ai`) and custom snippet digit matching.
+- **41448 Big Charset, Single-Tap `/` Menu, 4-Format Batch Phrases & R8 APK Slimming (Shared Core & Full Edition)**
+  - Added on-demand `41448` big charset download/uninstall and 3-tier grammar model comparison (including Wanxiang LTS direct mirror) in onboarding and lexicon settings.
+  - Added single-key `/` discovery menu, dynamic template variables (`{{date}}`, `{{time}}`, `{{lunar}}`, `{{clipboard}}`, `{{cursor}}`), starter phrase packs, redesigned Common Phrases toolbar, and auto-detected 4-format batch phrase import/export (TSV, Rime, JSON, CSV).
+  - Added native PangIME context-trigger dark dicts, `ocul` dual-lookup, `shadow.yaml` disambiguation, flicker-free LCP prefix replacement, Unicode Emoji 18.0, toggleable full-Pinyin typo correction, GitHub Issues `#31/#35/#36/#54/#56/#58/#60` fixes, and AGP 8.10.1 + R8 optimization (~10 MB smaller APK).
+- **QR Full Lossless Sync & `.tfsync` Coverage Completion (Official Full Edition)**
+  - Closed `.tfsync` gaps for Rime user/pinned/blocked rules and custom themes/layouts, and added chunked mTLS LAN full lossless migration after QR pairing.
+
+---
+
 ## v4.0.7
 
 - **Floating Voice Capsule 2.0 UX Overhaul (Shared Open-Source Core & Official Full Edition)**

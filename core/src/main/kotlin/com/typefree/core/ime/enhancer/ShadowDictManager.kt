@@ -108,6 +108,59 @@ class ShadowDictManager(
         persistRules(ShadowRuleState())
     }
 
+    /**
+     * Applies multiple `(word, code)` pins and blocked words in a single atomic YAML write.
+     */
+    @Synchronized
+    fun applyBatchMutations(
+        pinsWordToCode: List<Pair<String, String>> = emptyList(),
+        blocks: Collection<String> = emptyList()
+    ): Pair<Int, Int> {
+        if (pinsWordToCode.isEmpty() && blocks.isEmpty()) return 0 to 0
+        val cur = loadRules()
+        val nextBlocked = LinkedHashSet<String>(cur.blockedWords.size + blocks.size)
+        nextBlocked.addAll(cur.blockedWords)
+
+        val nextPinned = LinkedHashMap<String, MutableList<String>>(cur.pinnedByCode.size + pinsWordToCode.size)
+        for ((k, v) in cur.pinnedByCode) {
+            nextPinned[k] = v.toMutableList()
+        }
+
+        var pinnedAdded = 0
+        for ((rawWord, rawCode) in pinsWordToCode) {
+            val cleanWord = rawWord.trim()
+            val cleanCode = rawCode.trim()
+            if (cleanWord.isEmpty() || cleanCode.isEmpty()) continue
+            nextBlocked.remove(cleanWord)
+            val list = nextPinned.getOrPut(cleanCode) { ArrayList() }
+            if (cleanWord !in list) {
+                list.add(0, cleanWord)
+                pinnedAdded++
+            }
+        }
+
+        var blockedAdded = 0
+        for (rawBlock in blocks) {
+            val cleanWord = rawBlock.trim()
+            if (cleanWord.isEmpty()) continue
+            if (nextBlocked.add(cleanWord)) {
+                blockedAdded++
+            }
+            for ((_, list) in nextPinned) {
+                list.remove(cleanWord)
+            }
+        }
+
+        if (pinnedAdded > 0 || blockedAdded > 0) {
+            val finalizedPinned = LinkedHashMap<String, List<String>>(nextPinned.size)
+            for ((k, list) in nextPinned) {
+                if (list.isNotEmpty()) finalizedPinned[k] = list.toList()
+            }
+            persistRules(ShadowRuleState(pinnedByCode = finalizedPinned, blockedWords = nextBlocked))
+        }
+        return pinnedAdded to blockedAdded
+    }
+
     private fun persistRules(state: ShadowRuleState) {
         val yaml = serializeYaml(state)
         writeAtomically(yaml)

@@ -58,6 +58,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -443,7 +444,7 @@ fun KeyboardStudioScreen(
             )
             else -> AppStrings.inputSchemeLabel(settings.inputScheme, appLang, settings.doublePinyinLayout)
         }
-        if (!settings.lastQwertyIsChinese || !settings.flypyEnabled) {
+        if (!settings.lastQwertyIsChinese) {
             if (activeSubTab == AppDestinations.SUBTAB_KB_DICT) {
                 "$activeChineseLabel · ${AppStrings.pick(appLang, "英文态", "EN", "英文態")}"
             } else {
@@ -525,8 +526,7 @@ fun KeyboardStudioScreen(
                             repository.updateSettings {
                                 it.copy(
                                     inputScheme = nextScheme,
-                                    lastQwertyIsChinese = true,
-                                    flypyEnabled = true
+                                    lastQwertyIsChinese = true
                                 )
                             }
                             scope.launch(Dispatchers.IO) {
@@ -548,8 +548,7 @@ fun KeyboardStudioScreen(
                             repository.updateSettings {
                                 it.copy(
                                     inputScheme = InputScheme.RIME_CUSTOM,
-                                    lastQwertyIsChinese = true,
-                                    flypyEnabled = true
+                                    lastQwertyIsChinese = true
                                 )
                             }
                         },
@@ -597,7 +596,75 @@ private fun KeyboardSchemeAndLayoutPane(
 ) {
     val appLang = LocalAppLanguage.current
     var showCheatSheetDialog by remember { mutableStateOf(false) }
-    val isEnglishQwertyActive = !settings.lastQwertyIsChinese || !settings.flypyEnabled
+    val isEnglishQwertyActive = !settings.lastQwertyIsChinese
+
+    // 模糊音与全拼纠错共享防抖状态
+    var draftFuzzyCfg by remember { mutableStateOf(settings.fuzzyPinyinConfig) }
+    var lastPersistedFuzzyCfg by remember { mutableStateOf(settings.fuzzyPinyinConfig) }
+    var lastDeployedFuzzyCfg by remember { mutableStateOf(settings.fuzzyPinyinConfig) }
+    var draftTypoCorrection by remember { mutableStateOf(settings.pinyinTypoCorrectionEnabled) }
+    var lastPersistedTypoCorrection by remember { mutableStateOf(settings.pinyinTypoCorrectionEnabled) }
+    var lastDeployedTypoCorrection by remember { mutableStateOf(settings.pinyinTypoCorrectionEnabled) }
+    val fuzzyCfg = draftFuzzyCfg
+
+    LaunchedEffect(settings.fuzzyPinyinConfig, settings.pinyinTypoCorrectionEnabled) {
+        if (settings.fuzzyPinyinConfig != lastPersistedFuzzyCfg) {
+            draftFuzzyCfg = settings.fuzzyPinyinConfig
+            lastPersistedFuzzyCfg = settings.fuzzyPinyinConfig
+        }
+        if (settings.pinyinTypoCorrectionEnabled != lastPersistedTypoCorrection) {
+            draftTypoCorrection = settings.pinyinTypoCorrectionEnabled
+            lastPersistedTypoCorrection = settings.pinyinTypoCorrectionEnabled
+        }
+    }
+
+    LaunchedEffect(draftFuzzyCfg, draftTypoCorrection) {
+        if (draftFuzzyCfg != lastPersistedFuzzyCfg || draftTypoCorrection != lastPersistedTypoCorrection) {
+            kotlinx.coroutines.delay(250L)
+            val toSave = draftFuzzyCfg
+            val toSaveTypo = draftTypoCorrection
+            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                repository.updateSettings {
+                    it.copy(
+                        fuzzyPinyinConfig = toSave,
+                        pinyinTypoCorrectionEnabled = toSaveTypo
+                    )
+                }
+            }
+            lastPersistedFuzzyCfg = toSave
+            lastPersistedTypoCorrection = toSaveTypo
+        }
+        if (draftFuzzyCfg != lastDeployedFuzzyCfg || draftTypoCorrection != lastDeployedTypoCorrection) {
+            kotlinx.coroutines.delay(1500L)
+            val toDeploy = draftFuzzyCfg
+            val toDeployTypo = draftTypoCorrection
+            lastDeployedFuzzyCfg = toDeploy
+            lastDeployedTypoCorrection = toDeployTypo
+            TypeFreeApp.instance.scheduleFuzzyPinyinRebuild(toDeploy, toDeployTypo)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            val finalCfg = draftFuzzyCfg
+            val finalTypo = draftTypoCorrection
+            if (finalCfg != lastPersistedFuzzyCfg || finalTypo != lastPersistedTypoCorrection) {
+                repository.updateSettings {
+                    it.copy(
+                        fuzzyPinyinConfig = finalCfg,
+                        pinyinTypoCorrectionEnabled = finalTypo
+                    )
+                }
+            }
+            if (finalCfg != lastDeployedFuzzyCfg || finalTypo != lastDeployedTypoCorrection) {
+                TypeFreeApp.instance.scheduleFuzzyPinyinRebuild(finalCfg, finalTypo)
+            }
+        }
+    }
+
+    fun applyNextFuzzyConfig(nextCfg: com.typefree.ime.data.FuzzyPinyinConfig) {
+        draftFuzzyCfg = nextCfg
+    }
 
     val customChipTitle = remember(hasCustomImported, customSchemaName, activeProfile, activeCustomSchemaId, appLang) {
         when {
@@ -821,8 +888,7 @@ private fun KeyboardSchemeAndLayoutPane(
                                                 it.copy(
                                                     inputScheme = InputScheme.RIME_DOUBLE_PINYIN_FLYPY,
                                                     doublePinyinLayout = layout,
-                                                    lastQwertyIsChinese = true,
-                                                    flypyEnabled = true
+                                                    lastQwertyIsChinese = true
                                                 )
                                             }
                                             dpScope.launch(Dispatchers.IO) {
@@ -1286,6 +1352,213 @@ private fun KeyboardSchemeAndLayoutPane(
                                 repository.updateSettings { it.copy(predictionEnabled = enabled) }
                             }
                         )
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+
+                        PreferenceSwitchRow(
+                            title = tr(
+                                "全拼高频音节纠错",
+                                "Full-Pinyin Syllable Typo Correction",
+                                "全拼高頻音節糾錯"
+                            ),
+                            subtitle = tr(
+                                "容错 ng→gn/mg、ang→nag、ao→oa、ui⇄iu、uan→aun 等零冲突高频误拼（仅作用于 26 键全拼，不影响双拼与形码）",
+                                "Tolerates collision-free syllable slips (ng→gn/mg, ang→nag, ao→oa, ui⇄iu, uan→aun) on 26-key full Pinyin only",
+                                "容錯 ng→gn/mg、ang→nag、ao→oa、ui⇄iu、uan→aun 等零衝突高頻誤拼（僅作用於 26 鍵全拼，不影響雙拼與形碼）"
+                            ),
+                            checked = draftTypoCorrection,
+                            onCheckedChange = { enabled ->
+                                draftTypoCorrection = enabled
+                            }
+                        )
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+
+                        PreferenceSwitchRow(
+                            title = tr(
+                                "模糊音（全拼 / 九键 / 6 种双拼通用）",
+                                "Fuzzy Pinyin (Full / 9-Key / Shuangpin)",
+                                "模糊音（全拼 / 九鍵 / 6 種雙拼通用）"
+                            ),
+                            subtitle = if (fuzzyCfg.enabled) {
+                                tr(
+                                    "已开启 ${fuzzyCfg.activePairCount} 组平翘舌/前后鼻音模糊规则",
+                                    "${fuzzyCfg.activePairCount} fuzzy Pinyin pair(s) active",
+                                    "已開啟 ${fuzzyCfg.activePairCount} 組平翹舌/前後鼻音模糊規則"
+                                )
+                            } else {
+                                tr(
+                                    "支持平翘舌（z/zh）、前后鼻音（an/ang）及 n/l、f/h、r/l 等独立勾选",
+                                    "Enable configurable z/zh, an/ang, n/l, f/h, and r/l fuzzy syllable matching",
+                                    "支援平翹舌（z/zh）、前後鼻音（an/ang）及 n/l、f/h、r/l 等獨立勾選"
+                                )
+                            },
+                            checked = fuzzyCfg.enabled,
+                            onCheckedChange = { enabled ->
+                                applyNextFuzzyConfig(fuzzyCfg.copy(enabled = enabled))
+                            }
+                        )
+
+                        var showFuzzyMatrix by rememberSaveable { mutableStateOf(false) }
+                        if (fuzzyCfg.enabled) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                                    .clickable { showFuzzyMatrix = !showFuzzyMatrix }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = tr("声韵母模糊规则细项", "Fuzzy Syllable Pairs", "聲韻母模糊規則細項"),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = tr(
+                                        "已开启 ${fuzzyCfg.activePairCount} 组 ${if (showFuzzyMatrix) "▴" else "▸"}",
+                                        "${fuzzyCfg.activePairCount} active ${if (showFuzzyMatrix) "▴" else "▸"}",
+                                        "已開啟 ${fuzzyCfg.activePairCount} 組 ${if (showFuzzyMatrix) "▴" else "▸"}"
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TypeFreeEmerald
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(visible = fuzzyCfg.enabled && showFuzzyMatrix) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val allRetroChecked = fuzzyCfg.zhZ && fuzzyCfg.chC && fuzzyCfg.shS
+                                val allNasalChecked = fuzzyCfg.anAng && fuzzyCfg.enEng && fuzzyCfg.inIng && fuzzyCfg.ianIang && fuzzyCfg.uanUang
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    FilterChip(
+                                        selected = allRetroChecked,
+                                        onClick = {
+                                            val target = !allRetroChecked
+                                            applyNextFuzzyConfig(fuzzyCfg.copy(zhZ = target, chC = target, shS = target))
+                                        },
+                                        label = {
+                                            Text(
+                                                text = tr("一键平翘舌", "All Retroflex", "一鍵平翹舌"),
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    )
+                                    FilterChip(
+                                        selected = allNasalChecked,
+                                        onClick = {
+                                            val target = !allNasalChecked
+                                            applyNextFuzzyConfig(
+                                                fuzzyCfg.copy(
+                                                    anAng = target,
+                                                    enEng = target,
+                                                    inIng = target,
+                                                    ianIang = target,
+                                                    uanUang = target
+                                                )
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = tr("一键前后鼻音", "All Nasal Finals", "一鍵前後鼻音"),
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    )
+                                }
+
+                                Text(
+                                    text = tr("声母模糊", "Initials", "聲母模糊"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                val initialPairs = listOf(
+                                    Triple("z ⇄ zh", fuzzyCfg.zhZ) { v: Boolean -> fuzzyCfg.copy(zhZ = v) },
+                                    Triple("c ⇄ ch", fuzzyCfg.chC) { v: Boolean -> fuzzyCfg.copy(chC = v) },
+                                    Triple("s ⇄ sh", fuzzyCfg.shS) { v: Boolean -> fuzzyCfg.copy(shS = v) },
+                                    Triple("n ⇄ l", fuzzyCfg.nL) { v: Boolean -> fuzzyCfg.copy(nL = v) },
+                                    Triple("f ⇄ h", fuzzyCfg.fH) { v: Boolean -> fuzzyCfg.copy(fH = v) },
+                                    Triple("r ⇄ l", fuzzyCfg.rL) { v: Boolean -> fuzzyCfg.copy(rL = v) }
+                                )
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    initialPairs.forEach { (label, checked, updater) ->
+                                        FilterChip(
+                                            selected = checked,
+                                            onClick = { applyNextFuzzyConfig(updater(!checked)) },
+                                            label = {
+                                                Text(
+                                                    text = label,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = if (checked) FontWeight.Bold else FontWeight.Medium
+                                                )
+                                            },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = TypeFreeEmerald,
+                                                selectedLabelColor = Color.White
+                                            )
+                                        )
+                                    }
+                                }
+
+                                Text(
+                                    text = tr("韵母模糊", "Finals", "韻母模糊"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                val finalPairs = listOf(
+                                    Triple("an ⇄ ang", fuzzyCfg.anAng) { v: Boolean -> fuzzyCfg.copy(anAng = v) },
+                                    Triple("en ⇄ eng", fuzzyCfg.enEng) { v: Boolean -> fuzzyCfg.copy(enEng = v) },
+                                    Triple("in ⇄ ing", fuzzyCfg.inIng) { v: Boolean -> fuzzyCfg.copy(inIng = v) },
+                                    Triple("ian ⇄ iang", fuzzyCfg.ianIang) { v: Boolean -> fuzzyCfg.copy(ianIang = v) },
+                                    Triple("uan ⇄ uang", fuzzyCfg.uanUang) { v: Boolean -> fuzzyCfg.copy(uanUang = v) }
+                                )
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    finalPairs.forEach { (label, checked, updater) ->
+                                        FilterChip(
+                                            selected = checked,
+                                            onClick = { applyNextFuzzyConfig(updater(!checked)) },
+                                            label = {
+                                                Text(
+                                                    text = label,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = if (checked) FontWeight.Bold else FontWeight.Medium
+                                                )
+                                            },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = TypeFreeEmerald,
+                                                selectedLabelColor = Color.White
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -2361,6 +2634,7 @@ private fun KeyboardDictionaryPane(
     val hasFullIce = readyRimeState?.hasFullRimeIce ?: rimeDataManager.hasFullRimeIceDictionary()
     val hasExtIce = readyRimeState?.hasExtRimeIce ?: rimeDataManager.hasExtRimeIceDictionary()
     val hasTencentIce = readyRimeState?.hasTencentRimeIce ?: rimeDataManager.hasTencentRimeIceDictionary()
+    val hasBigCharset41448 = readyRimeState?.hasBigCharset41448 ?: rimeDataManager.hasBigCharset41448Dictionary()
     val activeGrammarId = readyRimeState?.activeGrammarModelId ?: rimeDataManager.installedGrammarModelId()
 
     var showRimeImportDialog by remember { mutableStateOf(false) }
@@ -2459,8 +2733,7 @@ private fun KeyboardDictionaryPane(
                     repository.updateSettings {
                         it.copy(
                             inputScheme = InputScheme.RIME_CUSTOM,
-                            lastQwertyIsChinese = true,
-                            flypyEnabled = true
+                            lastQwertyIsChinese = true
                         )
                     }
                     val label = importResult.displayName.ifBlank {
@@ -2788,6 +3061,7 @@ private fun KeyboardDictionaryPane(
                                         }
                                     )
                                     if (st.hasTencentRimeIce) add(tr("腾讯词库", "Tencent Corpus", "騰訊詞庫"))
+                                    if (st.hasBigCharset41448) add(tr("41448 大字集", "41448 Big Charset", "41448 大字集"))
                                     if (!st.activeGrammarModelId.isNullOrBlank()) {
                                         val gPreset = RimeDataManager.GRAMMAR_MODEL_PRESETS
                                             .firstOrNull { it.id == st.activeGrammarModelId }
@@ -2939,6 +3213,78 @@ private fun KeyboardDictionaryPane(
                                     "可选追加：腾讯词向量扩展库 (tencent · ~17 MB，含海量口语词)",
                                     "Optional Add-on: Tencent Colloquial Corpus (~17 MB)",
                                     "可選追加：騰訊詞向量擴充庫 (tencent · ~17 MB，含海量口語詞)"
+                                )
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                try {
+                                    if (hasBigCharset41448) {
+                                        rimeDataManager.removeBigCharset41448Dictionary()
+                                        Toast.makeText(
+                                            context,
+                                            AppStrings.pick(
+                                                appLang,
+                                                "已卸载 41448 通用大字集，已恢复精简字表",
+                                                "Removed 41448 Big Charset; restored compact character table",
+                                                "已解除安裝 41448 通用大字集，已恢復精簡字表"
+                                            ),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    } else {
+                                        val ready = rimeDataManager.downloadBigCharset41448Dictionary()
+                                        val count = (ready as? RimeDeploymentState.Ready)?.wordCount ?: 0
+                                        Toast.makeText(
+                                            context,
+                                            AppStrings.pick(
+                                                appLang,
+                                                "✓ 41448 通用大字集已启用 ($count 词条)",
+                                                "✓ 41448 Big Charset enabled ($count entries)",
+                                                "✓ 41448 通用大字集已啟用 ($count 詞條)"
+                                            ),
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                } catch (e: Exception) {
+                                    Toast.makeText(
+                                        context,
+                                        AppStrings.pick(
+                                            appLang,
+                                            "41448 大字集操作失败: ${e.message ?: "请检查网络"}",
+                                            "41448 Big Charset failed: ${e.message ?: "Check network"}",
+                                            "41448 大字集操作失敗: ${e.message ?: "請檢查網路"}"
+                                        ),
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
+                        },
+                        enabled = !isDeployingRime,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        border = if (hasBigCharset41448) {
+                            BorderStroke(1.2.dp, TypeFreeEmerald.copy(alpha = 0.75f))
+                        } else {
+                            ButtonDefaults.outlinedButtonBorder(enabled = !isDeployingRime)
+                        }
+                    ) {
+                        Text(
+                            text = if (hasBigCharset41448) {
+                                tr(
+                                    "已启用：41448 通用大字集（4.6 万字 · 约 0.4 MB）· 点击卸载",
+                                    "Enabled: 41448 Big Charset (46k chars · ~0.4 MB) · Tap to Remove",
+                                    "已啟用：41448 通用大字集（4.6 萬字 · 約 0.4 MB）· 點擊解除安裝"
+                                )
+                            } else {
+                                tr(
+                                    "可选追加：41448 通用大字集（4.6 万字 · 约 0.4 MB，补充超生僻字、古籍人名与繁体异体字）",
+                                    "Optional Add-on: 41448 Big Charset (46k chars · ~0.4 MB · rare/archaic/variant CJK)",
+                                    "可選追加：41448 通用大字集（4.6 萬字 · 約 0.4 MB，補充超生僻字、古籍人名與繁體異體字）"
                                 )
                             },
                             fontSize = 12.sp,
@@ -3523,10 +3869,11 @@ private fun LocalizedCodetableAdvancedManagementCard(
     var cardExpanded by rememberSaveable(defaultExpanded) { mutableStateOf(defaultExpanded) }
     var feedbackMessage by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
-    var presetsExpanded by rememberSaveable { mutableStateOf(true) }
-    var phrasesExpanded by rememberSaveable { mutableStateOf(true) }
+    var presetsExpanded by rememberSaveable { mutableStateOf(false) }
+    var phrasesExpanded by rememberSaveable { mutableStateOf(false) }
     var subDictsExpanded by rememberSaveable { mutableStateOf(false) }
     var shadowExpanded by rememberSaveable { mutableStateOf(false) }
+    var contextTriggersExpanded by rememberSaveable { mutableStateOf(false) }
 
     val profileLabel = formatCustomSchemaChipLabel(
         schemaId = schemaId,
@@ -3665,8 +4012,8 @@ private fun LocalizedCodetableAdvancedManagementCard(
                     }
 
                     LocalizedExpandableSubsection(
-                        title = tr("明暗调频 / 屏蔽规则 (shadow.yaml)", "Pin & Block Rules (shadow.yaml)", "置頂 / 封鎖規則 (shadow.yaml)"),
-                        badge = tr("置顶/屏蔽", "Pin/Block", "置頂/封鎖"),
+                        title = tr("固定排第一的词 / 屏蔽词", "Pinned First & Blocked Words", "固定排第一的詞 / 封鎖詞"),
+                        badge = tr("固定/屏蔽", "Pin/Block", "固定/封鎖"),
                         expanded = shadowExpanded,
                         onToggle = { shadowExpanded = !shadowExpanded }
                     ) {
@@ -3676,6 +4023,23 @@ private fun LocalizedCodetableAdvancedManagementCard(
                             schemaId = schemaId,
                             deployState = rimeDeployState,
                             metadataVersion = metadataVersion,
+                            onFeedback = { ok, msg -> feedbackMessage = ok to msg }
+                        )
+                    }
+
+                    LocalizedExpandableSubsection(
+                        title = tr("暗词库与双检规则 (兼容小胖语法)", "Context Triggers & Dual-Lookup (PangIME)", "暗詞庫與雙檢規則 (相容小胖語法)"),
+                        badge = tr("双检/ocul", "Dual-Lookup", "雙檢/ocul"),
+                        expanded = contextTriggersExpanded,
+                        onToggle = { contextTriggersExpanded = !contextTriggersExpanded }
+                    ) {
+                        ContextTriggerRulesSection(
+                            context = context,
+                            rimeDataManager = rimeDataManager,
+                            schemaId = schemaId,
+                            deployState = rimeDeployState,
+                            metadataVersion = metadataVersion,
+                            isBusy = isDeploying,
                             onFeedback = { ok, msg -> feedbackMessage = ok to msg }
                         )
                     }
@@ -3992,8 +4356,7 @@ private fun LocalizedPresetSchemaInstallSection(
                                         repository.updateSettings {
                                             it.copy(
                                                 inputScheme = InputScheme.RIME_CUSTOM,
-                                                lastQwertyIsChinese = true,
-                                                flypyEnabled = true
+                                                lastQwertyIsChinese = true
                                             )
                                         }
                                         val okMsg = AppStrings.pick(

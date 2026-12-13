@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/dengxuezhao/TypeFree/releases/latest"><img src="https://img.shields.io/badge/Release-v4.0.7-10B981?style=flat-square&logo=github" alt="Release v4.0.7" /></a>
+  <a href="https://github.com/dengxuezhao/TypeFree/releases/latest"><img src="https://img.shields.io/badge/Release-v4.0.8-10B981?style=flat-square&logo=github" alt="Release v4.0.8" /></a>
   <a href="https://typefree.xuezhao.space/?lang=zh"><img src="https://img.shields.io/badge/Website-typefree.xuezhao.space-0EA5E9?style=flat-square" alt="Website" /></a>
   <a href="https://discord.gg/4GwE7Rk4uZ"><img src="https://img.shields.io/badge/Discord-Join_Community-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Discord" /></a>
   <img src="https://img.shields.io/badge/Local_AI-sherpa--onnx_+_llama.cpp-F59E0B?style=flat-square" alt="Local AI" />
@@ -68,13 +68,13 @@
 - **手机 ↔ 电脑零服务器跨端协同（官方完整版）**：扫码建立 mTLS 局域网加密直连，AP 隔离或无网时自动切蓝牙 BLE L2CAP；支持手机无线语音麦、双向图文剪贴板、拍图 OCR 直传光标、办公单向隔离锁与 WebDAV（`.tfsync`）加密多端同步。
 - **主题与 2D 配列工坊**：5 套 44.1kHz 合成机械轴体音、多层矢量皮肤、2D 自由改键与无损离线二维码分享；配套创作者 CLI 与 AI Skill 已在 [`dengxuezhao/typefree-bazaar`](https://github.com/dengxuezhao/typefree-bazaar) 开源。
 
-### 🆕 v4.0.7 最新动态
+### 🆕 v4.0.8 最新动态
 
-- **悬浮语音胶囊 2.0 重构**：锁指无漂移拖动、短按/长按统一手势、实时双行字幕、模式秒切与一键撤回/重试。
-- **剪贴板秒开与引擎加固**：剪贴板异步化 + 512 条 LRU 缓存，修复熄屏后候选栏假死与冷启动重复部署。
-- **跨端统计实时同步**：手机 ↔ Win/Mac 12 秒增量双向汇总 + WebDAV `.tfsync` 按日分片 CRDT 合并。
+- **九键超长句提速与 1200 条深翻页**：候选翻页扩至 1200 条（修复 `祎` 等第 60 位后单字截断），新增九键 28 键滑窗锚定、长按退格渐进加速与九键 `/77`（`/rq`）等数字快捷指令。
+- **41448 大字集、万象 LTS 引导与码表增强**：支持按需下载 4.6 万生僻字集与万象 LTS 语法模型；新增单敲 `/` 菜单、常用语 4 格式批量导入导出、PangIME 暗词库、Emoji 18.0 与 R8 包体积瘦身（缩减约 10 MB）。
+- **扫码全量无损迁移（官方完整版）**：补齐 `.tfsync` Rime 规则同步盲区，手机 ↔ Win/Mac 扫码配对支持一键 mTLS 全量迁移。
 
-> 完整历史版本记录（v2.5.0 – v4.0.7）请见 👉 **[CHANGELOG.md](CHANGELOG.md)**。
+> 完整历史版本记录（v2.5.0 – v4.0.8）请见 👉 **[CHANGELOG.md](CHANGELOG.md)**。
 
 ---
 
@@ -158,7 +158,7 @@ TypeFree 提供两款同签名安装包（可随时直接覆盖切换，不丢�
 | [📘 详细功能使用手册](docs/features-guide.md) | 手势速查表、`o*` 指令表、词库导入与 FAQ |
 | [🔌 国内直连 API 配置指南](docs/domestic-api-setup-guide.md) | DeepSeek、豆包、百炼千问与硅基流动配置步骤 |
 | [🎨 主题与词库定制示例](https://typefree.xuezhao.space/docs/custom/) | 皮肤槽位、2D 配列与搜狗 `.scel` 转换指南 |
-| [📝 完整更新日志](CHANGELOG.md) | v2.5.0 – v4.0.7 全部版本变更记录 |
+| [📝 完整更新日志](CHANGELOG.md) | v2.5.0 – v4.0.8 全部版本变更记录 |
 
 <details>
 <summary>💻 展开查看本地源码编译与测试命令</summary>

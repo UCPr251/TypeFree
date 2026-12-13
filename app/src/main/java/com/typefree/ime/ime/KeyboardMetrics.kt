@@ -79,6 +79,7 @@ data class KeyboardMetrics(
 
         const val BASELINE_SCREEN_WIDTH_DP = 375
         const val TABLET_WIDTH_CUTOFF_DP = 600
+        const val COMPACT_LANDSCAPE_MAX_HEIGHT_DP = 540
         const val MIN_WIDTH_SCALE = 0.92f
         const val MAX_WIDTH_SCALE = 1.16f
         const val TABLET_MAX_WIDTH_SCALE = 1.12f
@@ -210,7 +211,7 @@ data class KeyboardMetrics(
          * Prevents underlying app content (such as WeChat bottom links) from bleeding through a
          * transparent navigation bar on Android 15/16 (`targetSdk = 35`) devices like Samsung
          * One UI where `Window.setNavigationBarColor` is ignored and `inputArea` sits above the
-         * navigation bar, while staying `0` (`GONE`) on OriginOS 7 / MagicOS 11 or during Jev peek.
+         * navigation bar, while staying `0` (`GONE`) on OriginOS 7 / MagicOS 11 or during full-screen peek.
          */
         fun resolveNavBarBackdropHeightPx(
             geometry: ImeBottomInsetGeometry,
@@ -322,11 +323,25 @@ data class KeyboardMetrics(
             CandidateFontScale.EXTRA_LARGE -> 26
         }
 
+        /**
+         * Distinguishes cramped phone landscape (`screenHeightDp < 540dp`, or unspecified `<= 0`
+         * for legacy callers) from tall tablet / unfolded foldable landscape (`>= 540dp`) so
+         * large screens keep comfortable key heights instead of shrinking into a phone ribbon.
+         */
+        fun isCompactLandscapeViewport(
+            isLandscape: Boolean,
+            screenHeightDp: Int
+        ): Boolean {
+            if (!isLandscape) return false
+            return screenHeightDp <= 0 || screenHeightDp < COMPACT_LANDSCAPE_MAX_HEIGHT_DP
+        }
+
         fun resolveWidthScale(
             screenWidthDp: Int,
-            isLandscape: Boolean
+            isLandscape: Boolean,
+            screenHeightDp: Int = 0
         ): Float {
-            if (isLandscape || screenWidthDp <= 0) return 1.0f
+            if (isCompactLandscapeViewport(isLandscape, screenHeightDp) || screenWidthDp <= 0) return 1.0f
             if (screenWidthDp >= TABLET_WIDTH_CUTOFF_DP) return TABLET_MAX_WIDTH_SCALE
             return (screenWidthDp.toFloat() / BASELINE_SCREEN_WIDTH_DP.toFloat())
                 .coerceIn(MIN_WIDTH_SCALE, MAX_WIDTH_SCALE)
@@ -334,9 +349,10 @@ data class KeyboardMetrics(
 
         fun resolveDampedSystemFontScale(
             systemFontScale: Float,
-            isLandscape: Boolean
+            isLandscape: Boolean,
+            screenHeightDp: Int = 0
         ): Float {
-            if (isLandscape || systemFontScale <= 0f) return 1.0f
+            if (isCompactLandscapeViewport(isLandscape, screenHeightDp) || systemFontScale <= 0f) return 1.0f
             return systemFontScale.coerceIn(0.96f, 1.10f)
         }
 
@@ -402,24 +418,37 @@ data class KeyboardMetrics(
             showNumberRow: Boolean = false,
             candidateFontScale: CandidateFontScale = CandidateFontScale.STANDARD,
             screenWidthDp: Int = BASELINE_SCREEN_WIDTH_DP,
-            systemFontScale: Float = 1.0f
+            systemFontScale: Float = 1.0f,
+            screenHeightDp: Int = 0
         ): KeyboardMetrics {
             val clampedLevel = level.coerceIn(MIN_LEVEL, MAX_LEVEL)
             val clampedBottomLiftDp = bottomLiftDp.coerceIn(MIN_BOTTOM_LIFT_DP, MAX_BOTTOM_LIFT_DP)
-            val widthScale = resolveWidthScale(screenWidthDp = screenWidthDp, isLandscape = isLandscape)
-            val dampedSysFont = resolveDampedSystemFontScale(systemFontScale = systemFontScale, isLandscape = isLandscape)
-            val keyAreaHeightScale = if (isLandscape) 1.0f else (1.0f + (widthScale - 1.0f) * WIDTH_HEIGHT_DAMPING)
-            val effectiveScale = if (isLandscape) {
+            val compactLandscape = isCompactLandscapeViewport(
+                isLandscape = isLandscape,
+                screenHeightDp = screenHeightDp
+            )
+            val widthScale = resolveWidthScale(
+                screenWidthDp = screenWidthDp,
+                isLandscape = isLandscape,
+                screenHeightDp = screenHeightDp
+            )
+            val dampedSysFont = resolveDampedSystemFontScale(
+                systemFontScale = systemFontScale,
+                isLandscape = isLandscape,
+                screenHeightDp = screenHeightDp
+            )
+            val keyAreaHeightScale = if (compactLandscape) 1.0f else (1.0f + (widthScale - 1.0f) * WIDTH_HEIGHT_DAMPING)
+            val effectiveScale = if (compactLandscape) {
                 SCALE_COMPACT * LANDSCAPE_FACTOR
             } else {
                 scaleForLevel(clampedLevel)
             }
-            val effectiveKeyFontScale = if (isLandscape) {
+            val effectiveKeyFontScale = if (compactLandscape) {
                 KEY_FONT_SCALE_LANDSCAPE
             } else {
                 keyFontScaleForLevel(clampedLevel) * widthScale
             }
-            val liftDp = if (isLandscape) 0 else clampedBottomLiftDp
+            val liftDp = if (compactLandscape) 0 else clampedBottomLiftDp
             val baseKeyAreaDp = if (showNumberRow) BASE_KEY_AREA_5ROW_DP else BASE_KEY_AREA_4ROW_DP
             val keyAreaDp = (baseKeyAreaDp * effectiveScale * keyAreaHeightScale).roundToInt()
             val candCombinedScale = widthScale * dampedSysFont
@@ -472,7 +501,8 @@ data class KeyboardMetrics(
             settings: AppSettings,
             isLandscape: Boolean = false,
             screenWidthDp: Int = BASELINE_SCREEN_WIDTH_DP,
-            systemFontScale: Float = 1.0f
+            systemFontScale: Float = 1.0f,
+            screenHeightDp: Int = 0
         ): KeyboardMetrics = resolve(
             level = settings.keyboardHeightLevel,
             bottomLiftDp = settings.resolvedBottomLiftDp(),
@@ -480,7 +510,8 @@ data class KeyboardMetrics(
             showNumberRow = settings.qwertyShowNumberRow,
             candidateFontScale = settings.candidateFontScale,
             screenWidthDp = screenWidthDp,
-            systemFontScale = systemFontScale
+            systemFontScale = systemFontScale,
+            screenHeightDp = screenHeightDp
         )
 
         fun fromLevel(

@@ -753,6 +753,119 @@ data class OfflineModelConfig(
     )
 }
 
+data class FuzzyPinyinConfig(
+    val enabled: Boolean = false,
+    val zhZ: Boolean = true,
+    val chC: Boolean = true,
+    val shS: Boolean = true,
+    val nL: Boolean = false,
+    val fH: Boolean = false,
+    val rL: Boolean = false,
+    val anAng: Boolean = true,
+    val enEng: Boolean = true,
+    val inIng: Boolean = true,
+    val ianIang: Boolean = false,
+    val uanUang: Boolean = false,
+    val dismissedPairs: Set<String> = emptySet()
+) {
+    val hasActiveRule: Boolean
+        get() = enabled && (
+            zhZ || chC || shS || nL || fH || rL ||
+                anAng || enEng || inIng || ianIang || uanUang
+            )
+
+    val activePairCount: Int
+        get() = if (!enabled) {
+            0
+        } else {
+            listOf(zhZ, chC, shS, nL, fH, rL, anAng, enEng, inIng, ianIang, uanUang).count { it }
+        }
+
+    @Suppress("UNCHECKED_CAST")
+    fun safeDismissedPairs(): Set<String> = (dismissedPairs as Set<String>?).orEmpty()
+
+    fun normalized(): FuzzyPinyinConfig = copy(dismissedPairs = safeDismissedPairs())
+
+    /**
+     * Compares only the effective Rime `speller/algebra` rules (ignoring [dismissedPairs] and
+     * inactive flag permutations when [hasActiveRule] is false on both sides).
+     */
+    fun hasSameEngineRules(other: FuzzyPinyinConfig): Boolean {
+        if (!this.hasActiveRule && !other.hasActiveRule) return true
+        return this.hasActiveRule == other.hasActiveRule &&
+            zhZ == other.zhZ &&
+            chC == other.chC &&
+            shS == other.shS &&
+            nL == other.nL &&
+            fH == other.fH &&
+            rL == other.rL &&
+            anAng == other.anAng &&
+            enEng == other.enEng &&
+            inIng == other.inIng &&
+            ianIang == other.ianIang &&
+            uanUang == other.uanUang
+    }
+
+    fun isPairEnabled(pairId: String): Boolean {
+        if (!enabled) return false
+        return when (pairId) {
+            "zh_z" -> zhZ
+            "ch_c" -> chC
+            "sh_s" -> shS
+            "n_l" -> nL
+            "f_h" -> fH
+            "r_l" -> rL
+            "an_ang" -> anAng
+            "en_eng" -> enEng
+            "in_ing" -> inIng
+            "ian_iang" -> ianIang
+            "uan_uang" -> uanUang
+            else -> false
+        }
+    }
+
+    fun withPairEnabled(pairId: String): FuzzyPinyinConfig {
+        val base = if (enabled) {
+            normalized()
+        } else {
+            FuzzyPinyinConfig(
+                enabled = true,
+                zhZ = false,
+                chC = false,
+                shS = false,
+                nL = false,
+                fH = false,
+                rL = false,
+                anAng = false,
+                enEng = false,
+                inIng = false,
+                ianIang = false,
+                uanUang = false,
+                dismissedPairs = safeDismissedPairs()
+            )
+        }
+        return when (pairId) {
+            "zh_z" -> base.copy(enabled = true, zhZ = true)
+            "ch_c" -> base.copy(enabled = true, chC = true)
+            "sh_s" -> base.copy(enabled = true, shS = true)
+            "n_l" -> base.copy(enabled = true, nL = true)
+            "f_h" -> base.copy(enabled = true, fH = true)
+            "r_l" -> base.copy(enabled = true, rL = true)
+            "an_ang" -> base.copy(enabled = true, anAng = true)
+            "en_eng" -> base.copy(enabled = true, enEng = true)
+            "in_ing" -> base.copy(enabled = true, inIng = true)
+            "ian_iang" -> base.copy(enabled = true, ianIang = true)
+            "uan_uang" -> base.copy(enabled = true, uanUang = true)
+            else -> normalized()
+        }
+    }
+
+    fun withPairDismissed(pairId: String): FuzzyPinyinConfig {
+        if (pairId.isBlank()) return normalized()
+        return copy(dismissedPairs = safeDismissedPairs() + pairId)
+    }
+}
+
 data class AppSettings(
     val pipelineMode: PipelineMode = PipelineMode.DUAL_STAGE,
     val sttConfig: SttConfig = SttConfig(),
@@ -800,6 +913,8 @@ data class AppSettings(
     val liveWriteToEditor: Boolean = true, // 实时写入输入框（v3.0 默认开启）
     val inputScheme: InputScheme = if (com.typefree.ime.BuildConfig.USE_PRIVATE_DICT) InputScheme.FLYPY_TABLE else InputScheme.RIME_PINYIN, // 音形专享版或老用户升级默认 FLYPY_TABLE；标准版新装默认 RIME_PINYIN (真实 librime 1.17.0)
     val doublePinyinLayout: DoublePinyinLayout = DoublePinyinLayout.FLYPY, // 双拼子方案（默认小鹤双拼）
+    val fuzzyPinyinConfig: FuzzyPinyinConfig = FuzzyPinyinConfig(), // 拼音/九键/6种双拼模糊音配置
+    val pinyinTypoCorrectionEnabled: Boolean = true, // 26键全拼高频安全音节纠错开关（仅作用于 rime_ice）
     val fixedCandidateOrder: Boolean? = null, // null = 按方案自动
     val englishPrefixVetoEnabled: Boolean = false,
     val codetableAutoEncodeEnabled: Boolean = false,

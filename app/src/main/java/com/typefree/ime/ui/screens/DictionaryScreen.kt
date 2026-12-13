@@ -50,6 +50,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -610,11 +611,18 @@ fun DictionaryScreen(repository: AppRepository) {
                             is RimeDeploymentState.Idle -> tr("Rime 引擎：待部署", "Rime Engine: Idle", "Rime 引擎：待部署")
                             is RimeDeploymentState.Deploying -> st.message
                             is RimeDeploymentState.Ready -> {
-                                val tier = if (st.hasFullRimeIce) {
-                                    tr("完整雾凇词库", "Full Rime Ice", "完整霧凇詞庫")
-                                } else {
-                                    tr("内置精简词库", "Compact Built-in", "內建精簡詞庫")
+                                val parts = buildList {
+                                    add(
+                                        if (st.hasFullRimeIce) {
+                                            tr("完整雾凇词库", "Full Rime Ice", "完整霧凇詞庫")
+                                        } else {
+                                            tr("内置精简词库", "Compact Built-in", "內建精簡詞庫")
+                                        }
+                                    )
+                                    if (st.hasTencentRimeIce) add(tr("腾讯词库", "Tencent Corpus", "騰訊詞庫"))
+                                    if (st.hasBigCharset41448) add(tr("41448 大字集", "41448 Big Charset", "41448 大字集"))
                                 }
+                                val tier = parts.joinToString(" · ")
                                 val customSuffix = st.customSchemaName?.let { " · $it" }.orEmpty()
                                 val timeSuffix = if (st.deployDurationMs > 0L) " · ${st.deployDurationMs}ms" else ""
                                 tr(
@@ -720,8 +728,13 @@ fun DictionaryScreen(repository: AppRepository) {
         // 1.7 Pinyin & Legacy TSV Compatibility Tools (collapsed automatically in codetable mode)
         item(key = "dict_pinyin_compat_tools_card") {
             val isDeployingRime = rimeDeployState is RimeDeploymentState.Deploying
-            val hasFullIce = (rimeDeployState as? RimeDeploymentState.Ready)?.hasFullRimeIce
+            val readyRimeState = rimeDeployState as? RimeDeploymentState.Ready
+            val hasFullIce = readyRimeState?.hasFullRimeIce
                 ?: TypeFreeApp.instance.rimeDataManager.hasFullRimeIceDictionary()
+            val hasTencentIce = readyRimeState?.hasTencentRimeIce
+                ?: TypeFreeApp.instance.rimeDataManager.hasTencentRimeIceDictionary()
+            val hasBigCharset41448 = readyRimeState?.hasBigCharset41448
+                ?: TypeFreeApp.instance.rimeDataManager.hasBigCharset41448Dictionary()
             var compatToolsExpanded by rememberSaveable(isCodetableMode) {
                 mutableStateOf(!isCodetableMode)
             }
@@ -781,6 +794,50 @@ fun DictionaryScreen(repository: AppRepository) {
                                 color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
                             )
 
+                            if (rimeDeployState is RimeDeploymentState.Deploying || rimeDeployState is RimeDeploymentState.Error) {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            if (rimeDeployState is RimeDeploymentState.Deploying) {
+                                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                            }
+                                            Text(
+                                                text = when (val st = rimeDeployState) {
+                                                    is RimeDeploymentState.Deploying -> st.message
+                                                    is RimeDeploymentState.Error -> st.message
+                                                    else -> ""
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (rimeDeployState is RimeDeploymentState.Error) {
+                                                    MaterialTheme.colorScheme.error
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                }
+                                            )
+                                        }
+                                        if (rimeDeployState is RimeDeploymentState.Deploying) {
+                                            LinearProgressIndicator(
+                                                progress = { (rimeDeployState as RimeDeploymentState.Deploying).progress.coerceIn(0.02f, 1f) },
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
                             FilledTonalButton(
                                 onClick = {
                                     rimeScope.launch {
@@ -825,6 +882,149 @@ fun DictionaryScreen(repository: AppRepository) {
                                     },
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    rimeScope.launch {
+                                        try {
+                                            if (hasTencentIce) {
+                                                TypeFreeApp.instance.rimeDataManager.removeTencentRimeIceDictionary()
+                                                Toast.makeText(
+                                                    context,
+                                                    AppStrings.pick(
+                                                        appLang,
+                                                        "已卸载腾讯词向量扩展库",
+                                                        "Removed Tencent corpus extension",
+                                                        "已解除安裝騰訊詞向量擴充庫"
+                                                    ),
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            } else {
+                                                val ready = TypeFreeApp.instance.rimeDataManager.downloadTencentRimeIceDictionary()
+                                                val count = (ready as? RimeDeploymentState.Ready)?.wordCount ?: 0
+                                                Toast.makeText(
+                                                    context,
+                                                    AppStrings.pick(
+                                                        appLang,
+                                                        "✓ 腾讯词向量扩展库已部署 ($count 词条)",
+                                                        "✓ Tencent corpus deployed ($count entries)",
+                                                        "✓ 騰訊詞向量擴充庫已部署 ($count 詞條)"
+                                                    ),
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }
+                                        } catch (e: Exception) {
+                                            val netHint = AppStrings.pick(appLang, "请检查网络", "Check network", "請檢查網路")
+                                            Toast.makeText(
+                                                context,
+                                                AppStrings.pick(
+                                                    appLang,
+                                                    "腾讯词库操作失败: ${e.message ?: netHint}",
+                                                    "Tencent corpus failed: ${e.message ?: netHint}",
+                                                    "騰訊詞庫操作失敗: ${e.message ?: netHint}"
+                                                ),
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
+                                    }
+                                },
+                                enabled = !isDeployingRime,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = if (hasTencentIce) {
+                                        tr(
+                                            "已启用：腾讯词向量扩展库 · 点击卸载",
+                                            "Enabled: Tencent Corpus · Tap to Remove",
+                                            "已啟用：騰訊詞向量擴充庫 · 點擊解除安裝"
+                                        )
+                                    } else {
+                                        tr(
+                                            "可选追加：腾讯词向量扩展库 (~17 MB)",
+                                            "Optional Add-on: Tencent Colloquial Corpus (~17 MB)",
+                                            "可選追加：騰訊詞向量擴充庫 (~17 MB)"
+                                        )
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    rimeScope.launch {
+                                        try {
+                                            if (hasBigCharset41448) {
+                                                TypeFreeApp.instance.rimeDataManager.removeBigCharset41448Dictionary()
+                                                Toast.makeText(
+                                                    context,
+                                                    AppStrings.pick(
+                                                        appLang,
+                                                        "已卸载 41448 通用大字集，已恢复精简字表",
+                                                        "Removed 41448 Big Charset; restored compact character table",
+                                                        "已解除安裝 41448 通用大字集，已恢復精簡字表"
+                                                    ),
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            } else {
+                                                val ready = TypeFreeApp.instance.rimeDataManager.downloadBigCharset41448Dictionary()
+                                                val count = (ready as? RimeDeploymentState.Ready)?.wordCount ?: 0
+                                                Toast.makeText(
+                                                    context,
+                                                    AppStrings.pick(
+                                                        appLang,
+                                                        "✓ 41448 通用大字集已启用 ($count 词条)",
+                                                        "✓ 41448 Big Charset enabled ($count entries)",
+                                                        "✓ 41448 通用大字集已啟用 ($count 詞條)"
+                                                    ),
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }
+                                        } catch (e: Exception) {
+                                            val netHint = AppStrings.pick(appLang, "请检查网络", "Check network", "請檢查網路")
+                                            Toast.makeText(
+                                                context,
+                                                AppStrings.pick(
+                                                    appLang,
+                                                    "41448 大字集操作失败: ${e.message ?: netHint}",
+                                                    "41448 Big Charset failed: ${e.message ?: netHint}",
+                                                    "41448 大字集操作失敗: ${e.message ?: netHint}"
+                                                ),
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
+                                    }
+                                },
+                                enabled = !isDeployingRime,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp),
+                                border = if (hasBigCharset41448) {
+                                    BorderStroke(1.2.dp, TypeFreeEmerald.copy(alpha = 0.75f))
+                                } else {
+                                    ButtonDefaults.outlinedButtonBorder(enabled = !isDeployingRime)
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = if (hasBigCharset41448) {
+                                        tr(
+                                            "已启用：41448 通用大字集（4.6 万字 · 约 0.4 MB）· 点击卸载",
+                                            "Enabled: 41448 Big Charset (46k chars · ~0.4 MB) · Tap to Remove",
+                                            "已啟用：41448 通用大字集（4.6 萬字 · 約 0.4 MB）· 點擊解除安裝"
+                                        )
+                                    } else {
+                                        tr(
+                                            "可选追加：41448 通用大字集（4.6 万字 · 约 0.4 MB，补充超生僻字、古籍人名与繁体异体字）",
+                                            "Optional Add-on: 41448 Big Charset (46k chars · ~0.4 MB · rare/archaic/variant CJK)",
+                                            "可選追加：41448 通用大字集（4.6 萬字 · 約 0.4 MB，補充超生僻字、古籍人名與繁體異體字）"
+                                        )
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
 

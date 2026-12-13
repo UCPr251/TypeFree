@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/dengxuezhao/TypeFree/releases/latest"><img src="https://img.shields.io/badge/Release-v4.0.7-10B981?style=flat-square&logo=github" alt="Release v4.0.7" /></a>
+  <a href="https://github.com/dengxuezhao/TypeFree/releases/latest"><img src="https://img.shields.io/badge/Release-v4.0.8-10B981?style=flat-square&logo=github" alt="Release v4.0.8" /></a>
   <a href="https://typefree.xuezhao.space/?lang=en"><img src="https://img.shields.io/badge/Website-typefree.xuezhao.space-0EA5E9?style=flat-square" alt="Website" /></a>
   <a href="https://discord.gg/4GwE7Rk4uZ"><img src="https://img.shields.io/badge/Discord-Join_Beta-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Discord" /></a>
   <img src="https://img.shields.io/badge/Local_AI-sherpa--onnx_+_llama.cpp-F59E0B?style=flat-square" alt="Local AI" />
@@ -69,13 +69,13 @@ Most AI voice keyboards lock dictation behind **$10–$15/month subscriptions** 
 - **Phone ↔ Windows / macOS Zero-Server Synergy (Official Full Edition)**: Mutual mTLS LAN encryption with automatic Bluetooth BLE L2CAP fallback — use your phone as a wireless desktop mic, share text/image clipboards, snap-to-desktop OCR, and sync settings end-to-end via WebDAV (`.tfsync`).
 - **Smart English + Power-User CJK Rime Engine & Custom Themes**: Offline Smart English QWERTY (swipe-to-type, auto-correct, bigram predictions) alongside native C++ `librime 1.17.0 + Lua` (Pinyin, T9, 6 Shuangpin layouts, Wubi, Tiger, custom `.zip` schemas) plus synthesized mechanical switch sounds and 2D custom layouts ([`typefree-bazaar`](https://github.com/dengxuezhao/typefree-bazaar)).
 
-### 🆕 What's New in v4.0.7
+### 🆕 What's New in v4.0.8
 
-- **Floating Voice Capsule 2.0**: Zero-drift 1:1 dragging, unified tap/hold-to-talk gestures, live subtitles, instant mode pills, and one-tap Undo/Retry.
-- **Instant Clipboard & Rime Stability**: Off-main-thread clipboard persistence + 512-entry LRU cache, fixing post-background candidate freezes and redundant cold-start redeploys.
-- **Live Cross-Device Stats & WebDAV CRDT Sync**: 12s live multi-device stats sync across Android / macOS / Windows with conflict-free `.tfsync` CRDT merging.
+- **T9 Long-Sentence Smoothness & 1,200-Candidate Deep Pagination**: Expands candidate pagination up to 1,200 items, adds reversible 28-key sliding-window anchoring + progressive multi-syllable Backspace acceleration for 60+ digit T9 input, and supports T9 `/77` (`/rq`) numeric slash commands.
+- **41448 Big Charset, Batch Phrase Import & R8 Slimming**: On-demand 41,448+ rare-character dictionary & Wanxiang LTS grammar onboarding, single-tap `/` discovery menu, 4-format batch phrase import/export (TSV/Rime/JSON/CSV), PangIME context dark dicts, Emoji 18.0, GitHub Issues `#31/#35/#36/#54/#56/#58/#60` fixes, and ~10 MB smaller APK via R8.
+- **QR Full Lossless Device Migration (Official Full Edition)**: Closes `.tfsync` Rime rule sync gaps and adds 1-tap mTLS chunked full sync right after LAN QR pairing.
 
-> Full version history (v2.5.0 – v4.0.7) → **[CHANGELOG.md](CHANGELOG.md)**.
+> Full version history (v2.5.0 – v4.0.8) → **[CHANGELOG.md](CHANGELOG.md)**.
 
 ---
 
@@ -159,7 +159,7 @@ Both APKs share the same signing key so you can switch or upgrade in place witho
 | [📘 Complete Feature Guide](docs/features-guide_EN.md) | Gestures, Rime schema import, Voice Waterfall & FAQ |
 | [🔌 BYOK & API Setup Guide](docs/api-setup-guide_EN.md) | Gemini Live, Groq, OpenAI, Ollama & DeepSeek recipes |
 | [🎨 Theme & Dict Customization](https://typefree.xuezhao.space/docs/custom/en/) | Switch themes, 2D layouts & `.scel` converter skills |
-| [📝 Full Changelog](CHANGELOG.md) | Complete release history (v2.5.0 – v4.0.7) |
+| [📝 Full Changelog](CHANGELOG.md) | Complete release history (v2.5.0 – v4.0.8) |
 
 <details>
 <summary>💻 Expand Build &amp; Test Commands</summary>

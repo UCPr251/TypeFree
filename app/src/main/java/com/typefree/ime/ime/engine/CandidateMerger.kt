@@ -1,5 +1,10 @@
 package com.typefree.ime.ime.engine
 
+import com.typefree.core.ime.coordinator.CommitAction
+import com.typefree.core.ime.coordinator.DirectCommandType
+import com.typefree.core.ime.coordinator.EnhancedCandidate
+import com.typefree.core.ime.enhancer.DirectCommandEngine
+import com.typefree.core.ime.enhancer.SnippetTemplateExpander
 import com.typefree.ime.data.SnippetEntry
 import com.typefree.ime.data.SnippetMatcher
 import com.typefree.ime.ime.flypy.FlypyCandidate
@@ -10,8 +15,11 @@ import java.util.Locale
 
 /**
  * Shared Kotlin-layer candidate merger for both [FlypyInputEngine] and `RimeInputEngine`:
- * - Custom user snippets (`;sd`, `;yx`, `;dz`, or alpha triggers)
- * - Dynamic date/time/weekday commands (`orq`, `ouj`, `oxq`) without requiring librime-lua
+ * - Custom user snippets (`/yx`, `/dz`, or legacy `;yx`) expanded uniformly via `:core-oss`
+ *   [SnippetTemplateExpander] with `{{date}}`, `{{date:PATTERN}}`, `{{time}}`, `{{lunar}}`,
+ *   `{{clipboard}}`, and `{{cursor}}` / `$|` caret positioning
+ * - Single-key `/` self-discovery quick menu & universal `/rq`, `/sj`, `/nl`, `/ai`, `/jc`, `/fi`
+ * - Dynamic date/time/weekday commands (`orq`, `ouj`) without requiring librime-lua
  * - `;f` repeat last committed text & `;x` built-in quick symbols
  */
 object CandidateMerger {
@@ -48,9 +56,264 @@ object CandidateMerger {
     fun normalizeSnippets(snippets: List<SnippetEntry>): List<SnippetEntry> {
         return snippets.mapNotNull { entry ->
             if (!entry.enabled || entry.content.isBlank()) return@mapNotNull null
+            if (SnippetMatcher.isDesktopOnlySnippetContent(entry.content)) return@mapNotNull null
             val normCode = SnippetMatcher.normalizeFlypyCode(entry.flypyCode)
             entry.copy(flypyCode = normCode)
         }
+    }
+
+    private fun expandSnippetToCandidate(
+        entry: SnippetEntry,
+        codeHint: String,
+        nowMillis: Long,
+        clipboardText: String,
+        incognito: Boolean,
+        lastCommittedText: String
+    ): FlypyCandidate {
+        val needsExpand = entry.content.contains("{{") || entry.content.contains(SnippetTemplateExpander.CURSOR_MARKER)
+        return if (needsExpand) {
+            val expanded = SnippetTemplateExpander.expand(
+                template = entry.content,
+                nowMillis = nowMillis,
+                clipboardText = clipboardText,
+                incognito = incognito,
+                lastCommittedText = lastCommittedText
+            )
+            val cursorLeft = if (expanded.hasCursorMarker) expanded.rightPart.length else 0
+            val display = if (expanded.text.contains('\n')) {
+                val titleClean = entry.title.trim()
+                if (titleClean.isNotEmpty()) titleClean
+                else expanded.text.replace(Regex("\\s+"), " ").trim().let {
+                    if (it.length > 24) it.take(24) + "…" else it
+                }
+            } else {
+                expanded.text
+            }
+            FlypyCandidate(
+                text = expanded.text,
+                codeHint = codeHint,
+                displayText = display,
+                cursorLeftOffset = cursorLeft
+            )
+        } else {
+            FlypyCandidate(text = entry.content, codeHint = codeHint)
+        }
+    }
+
+    private fun mapEnhancedToFlypyCandidate(
+        ec: EnhancedCandidate,
+        overrideCodeHint: String? = null
+    ): FlypyCandidate? {
+        return when (val action = ec.action) {
+            is CommitAction.OpenUrl,
+            is CommitAction.OpenLocalPath,
+            is CommitAction.OpenSystemTool,
+            is CommitAction.LaunchApp -> null
+            is CommitAction.Command -> FlypyCandidate(
+                text = ec.commitText.ifEmpty { ec.displayText },
+                codeHint = overrideCodeHint ?: ec.codeHint,
+                displayText = ec.displayText,
+                directCommand = action.commandType
+            )
+            is CommitAction.PairedText -> {
+                val combined = action.left + action.right
+                FlypyCandidate(
+                    text = combined,
+                    codeHint = overrideCodeHint ?: ec.codeHint,
+                    displayText = ec.displayText.ifEmpty { combined },
+                    cursorLeftOffset = action.right.length
+                )
+            }
+            else -> FlypyCandidate(
+                text = ec.commitText.ifEmpty { ec.displayText },
+                codeHint = overrideCodeHint ?: ec.codeHint,
+                displayText = ec.displayText.ifEmpty { ec.commitText }
+            )
+        }
+    }
+
+    private val SUPPORTED_SLASH_BUILTIN_CODES: List<String> = listOf("rq", "sj", "nl", "xq", "ai", "jc", "fi")
+
+    private fun matchesBuiltinSlashQuery(
+        builtinCode: String,
+        query: String,
+        exact: Boolean
+    ): Boolean {
+        if (query.isEmpty()) return false
+        if (exact) {
+            if (builtinCode.length != query.length) return false
+        } else {
+            if (builtinCode.length <= query.length) return false
+        }
+        for (i in query.indices) {
+            val q = query[i]
+            val c = builtinCode[i]
+            val matched = (q == c) || (q in '2'..'9' && T9PinyinHelper.charToT9Digit(c) == q)
+            if (!matched) return false
+        }
+        return true
+    }
+
+    private fun hasExactBuiltinSlashMatch(query: String): Boolean {
+        if (query.isEmpty()) return false
+        if (!query.all { it in 'a'..'z' || it in '2'..'9' }) return false
+        return SUPPORTED_SLASH_BUILTIN_CODES.any { matchesBuiltinSlashQuery(it, query, exact = true) }
+    }
+
+    private fun formatWeekdayCandidates(nowMillis: Long): List<FlypyCandidate> {
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val suffix = when (cal.get(Calendar.DAY_OF_WEEK)) {
+            Calendar.MONDAY -> "一"
+            Calendar.TUESDAY -> "二"
+            Calendar.WEDNESDAY -> "三"
+            Calendar.THURSDAY -> "四"
+            Calendar.FRIDAY -> "五"
+            Calendar.SATURDAY -> "六"
+            else -> "日"
+        }
+        val enDay = SimpleDateFormat("EEEE", Locale.US).format(Date(nowMillis))
+        return listOf(
+            FlypyCandidate(text = "星期$suffix", codeHint = "/xq · 星期"),
+            FlypyCandidate(text = "周$suffix", codeHint = "/xq"),
+            FlypyCandidate(text = enDay, codeHint = "/xq")
+        )
+    }
+
+    private fun evaluateSingleBuiltinSlashCode(
+        code: String,
+        engine: DirectCommandEngine,
+        nowMillis: Long
+    ): List<FlypyCandidate> {
+        if (code == "xq") {
+            return formatWeekdayCandidates(nowMillis)
+        }
+        return engine.evaluateSlashGlobalBuiltin(
+            query = code,
+            nowMillis = nowMillis,
+            includePrefixHints = false
+        ).mapNotNull { ec ->
+            if ((ec.action as? CommitAction.Command)?.commandType == DirectCommandType.TOGGLE_SINGLE_CHAR_MODE) {
+                null
+            } else {
+                mapEnhancedToFlypyCandidate(ec)
+            }
+        }
+    }
+
+    fun slashBuiltinCandidates(
+        rawCode: String,
+        nowMillis: Long = System.currentTimeMillis(),
+        clipboardText: String = "",
+        incognito: Boolean = false,
+        reverseLookupMap: Map<String, List<String>> = emptyMap(),
+        includePrefixHints: Boolean = true
+    ): List<FlypyCandidate> {
+        if (!rawCode.startsWith("/")) return emptyList()
+        val query = rawCode.removePrefix("/").lowercase(Locale.ROOT)
+        val engine = DirectCommandEngine(
+            reverseLookupMap = reverseLookupMap,
+            clipboardReader = { clipboardText },
+            incognitoStateProvider = { incognito }
+        )
+        if (query.isEmpty()) {
+            val out = ArrayList<FlypyCandidate>(6)
+            engine.evaluateSlashGlobalBuiltin("rq", nowMillis = nowMillis, includePrefixHints = false)
+                .firstOrNull()
+                ?.let { mapEnhancedToFlypyCandidate(it, overrideCodeHint = "/rq · 日期与农历") }
+                ?.let(out::add)
+            engine.evaluateSlashGlobalBuiltin("sj", nowMillis = nowMillis, includePrefixHints = false)
+                .firstOrNull()
+                ?.let { mapEnhancedToFlypyCandidate(it, overrideCodeHint = "/sj · 时间") }
+                ?.let(out::add)
+            engine.evaluateSlashGlobalBuiltin("nl", nowMillis = nowMillis, includePrefixHints = false)
+                .firstOrNull()
+                ?.let { mapEnhancedToFlypyCandidate(it, overrideCodeHint = "/nl · 农历") }
+                ?.let(out::add)
+            out.add(
+                FlypyCandidate(
+                    text = "[💡 随手问 AI]",
+                    codeHint = "/ai",
+                    displayText = "[💡 随手问 AI]",
+                    directCommand = DirectCommandType.OPEN_ASK_AI
+                )
+            )
+            out.add(
+                FlypyCandidate(
+                    text = "[➕ 快捷造词]",
+                    codeHint = "/jc",
+                    displayText = "[➕ 快捷造词]",
+                    directCommand = DirectCommandType.OPEN_QUICK_ADD_WORD
+                )
+            )
+            if (reverseLookupMap.isNotEmpty()) {
+                out.add(
+                    FlypyCandidate(
+                        text = "[🔍 剪贴板查码]",
+                        codeHint = "/fi",
+                        displayText = "[🔍 剪贴板查码]"
+                    )
+                )
+            }
+            return out
+        }
+
+        if (!query.all { it in 'a'..'z' || it in '2'..'9' }) return emptyList()
+        val hasT9Digits = query.any { it in '2'..'9' }
+
+        // 1. Exact-length built-in slash command match (supports both alphabetic `/rq` and T9 `/77`, `/r7`, `/75`, `/65`, `/97`, `/24`, `/52`, `/34`)
+        val exactCodes = SUPPORTED_SLASH_BUILTIN_CODES.filter { matchesBuiltinSlashQuery(it, query, exact = true) }
+        if (exactCodes.isNotEmpty()) {
+            val out = ArrayList<FlypyCandidate>()
+            val seen = HashSet<String>()
+            for (code in exactCodes) {
+                for (cand in evaluateSingleBuiltinSlashCode(code, engine, nowMillis)) {
+                    val key = "${cand.text}|${cand.directCommand?.name.orEmpty()}"
+                    if (seen.add(key)) out.add(cand)
+                }
+            }
+            return out
+        }
+
+        if (!hasT9Digits) {
+            val exactExtra = engine.evaluateSlashGlobalBuiltin(
+                query = query,
+                nowMillis = nowMillis,
+                includePrefixHints = false
+            ).mapNotNull { mapEnhancedToFlypyCandidate(it) }
+            if (exactExtra.isNotEmpty()) return exactExtra
+        }
+
+        if (!includePrefixHints) return emptyList()
+
+        // 2. Prefix hint candidates (for alphabetic queries and T9 digit prefixes when no user snippet matches)
+        val out = ArrayList<FlypyCandidate>()
+        val seen = HashSet<String>()
+        for (code in SUPPORTED_SLASH_BUILTIN_CODES) {
+            if (!matchesBuiltinSlashQuery(code, query, exact = false)) continue
+            val first = evaluateSingleBuiltinSlashCode(code, engine, nowMillis).firstOrNull() ?: continue
+            val hint = if (first.codeHint.startsWith("/")) first.codeHint else "/$code"
+            val candidate = first.copy(codeHint = hint)
+            val key = "${candidate.text}|${candidate.directCommand?.name.orEmpty()}"
+            if (seen.add(key)) out.add(candidate)
+        }
+        if (!hasT9Digits) {
+            engine.evaluateSlashGlobalBuiltin(
+                query = query,
+                nowMillis = nowMillis,
+                includePrefixHints = true
+            ).mapNotNull { ec ->
+                // Skip `dz` single-char toggle on Pinyin/RimeInputEngine where singleCharMode isn't used
+                if ((ec.action as? CommitAction.Command)?.commandType == DirectCommandType.TOGGLE_SINGLE_CHAR_MODE) {
+                    null
+                } else {
+                    mapEnhancedToFlypyCandidate(ec)
+                }
+            }.forEach { cand ->
+                val key = "${cand.text}|${cand.directCommand?.name.orEmpty()}"
+                if (seen.add(key)) out.add(cand)
+            }
+        }
+        return out
     }
 
     private fun matchesSlashCode(
@@ -79,7 +342,7 @@ object CandidateMerger {
     fun hasCustomSnippetContinuation(prefix: String, normalizedSnippets: List<SnippetEntry>): Boolean {
         if (prefix.isEmpty()) return false
         if (prefix.startsWith("/")) {
-            if (prefix == "/") return normalizedSnippets.isNotEmpty()
+            if (prefix == "/") return true
             return normalizedSnippets.any { matchesSlashCode(it.flypyCode, prefix, exact = false) }
         }
         return normalizedSnippets.any {
@@ -87,14 +350,23 @@ object CandidateMerger {
         }
     }
 
-    fun exactSnippetsForCode(code: String, normalizedSnippets: List<SnippetEntry>): List<FlypyCandidate> {
+    fun exactSnippetsForCode(
+        code: String,
+        normalizedSnippets: List<SnippetEntry>,
+        nowMillis: Long = System.currentTimeMillis(),
+        allowSlashAlias: Boolean = false,
+        clipboardText: String = "",
+        incognito: Boolean = false,
+        lastCommittedText: String = ""
+    ): List<FlypyCandidate> {
         if (code.isEmpty()) return emptyList()
         val hasDigits = code.startsWith("/") && code.any { it in '2'..'9' }
+        val slashAlias = if (allowSlashAlias && !code.startsWith("/")) "/$code" else null
         return normalizedSnippets
             .filter { entry ->
                 entry.flypyCode.isNotEmpty() && (
                     if (code.startsWith("/")) matchesSlashCode(entry.flypyCode, code, exact = true)
-                    else entry.flypyCode == code
+                    else entry.flypyCode == code || (slashAlias != null && entry.flypyCode == slashAlias)
                 )
             }
             .map { entry ->
@@ -105,25 +377,53 @@ object CandidateMerger {
                     titlePart.isNotEmpty() -> "⚡$titlePart"
                     else -> "⚡短语"
                 }
-                FlypyCandidate(text = entry.content, codeHint = hint)
+                expandSnippetToCandidate(
+                    entry = entry,
+                    codeHint = hint,
+                    nowMillis = nowMillis,
+                    clipboardText = clipboardText,
+                    incognito = incognito,
+                    lastCommittedText = lastCommittedText
+                )
             }
     }
 
-    fun prefixSnippetsForCode(code: String, normalizedSnippets: List<SnippetEntry>): List<FlypyCandidate> {
+    fun prefixSnippetsForCode(
+        code: String,
+        normalizedSnippets: List<SnippetEntry>,
+        nowMillis: Long = System.currentTimeMillis(),
+        clipboardText: String = "",
+        incognito: Boolean = false,
+        lastCommittedText: String = ""
+    ): List<FlypyCandidate> {
         if (code == "/") {
             val coded = normalizedSnippets
                 .filter { it.flypyCode.startsWith("/") }
                 .map { entry ->
                     val label = entry.title.trim().take(6)
                     val hint = if (label.isNotEmpty()) "${entry.flypyCode} $label" else entry.flypyCode
-                    FlypyCandidate(text = entry.content, codeHint = hint)
+                    expandSnippetToCandidate(
+                        entry = entry,
+                        codeHint = hint,
+                        nowMillis = nowMillis,
+                        clipboardText = clipboardText,
+                        incognito = incognito,
+                        lastCommittedText = lastCommittedText
+                    )
                 }
             val uncoded = normalizedSnippets
                 .filter { it.flypyCode.isEmpty() }
                 .map { entry ->
                     val label = entry.title.trim().take(6)
                     val hint = if (label.isNotEmpty()) "📌$label" else "📌常用"
-                    FlypyCandidate(text = entry.content, codeHint = hint)
+                    expandSnippetToCandidate(
+                        entry = entry,
+                        codeHint = hint,
+                        nowMillis = nowMillis,
+                        clipboardText = clipboardText,
+                        incognito = incognito,
+                        lastCommittedText = lastCommittedText
+                    )
                 }
             return coded + uncoded
         }
@@ -138,7 +438,14 @@ object CandidateMerger {
             .map { entry ->
                 val label = entry.title.trim().take(6)
                 val hint = if (label.isNotEmpty()) "${entry.flypyCode} $label" else entry.flypyCode
-                FlypyCandidate(text = entry.content, codeHint = hint)
+                expandSnippetToCandidate(
+                    entry = entry,
+                    codeHint = hint,
+                    nowMillis = nowMillis,
+                    clipboardText = clipboardText,
+                    incognito = incognito,
+                    lastCommittedText = lastCommittedText
+                )
             }
     }
 
@@ -183,11 +490,99 @@ object CandidateMerger {
         normalizedSnippets: List<SnippetEntry>,
         lastCommittedText: String = "",
         nowMillis: Long = System.currentTimeMillis(),
-        includeBuiltInQuickSymbols: Boolean = false
+        includeBuiltInQuickSymbols: Boolean = false,
+        clipboardText: String = "",
+        incognito: Boolean = false,
+        reverseLookupMap: Map<String, List<String>> = emptyMap()
     ): List<FlypyCandidate> {
         if (rawCode.isEmpty()) return engineCandidates
-        val exactSnippets = exactSnippetsForCode(rawCode, normalizedSnippets)
-        val prefixSnippets = prefixSnippetsForCode(rawCode, normalizedSnippets)
+        if (rawCode.startsWith("/")) {
+            if (rawCode == "/") {
+                val builtins = slashBuiltinCandidates(
+                    rawCode = rawCode,
+                    nowMillis = nowMillis,
+                    clipboardText = clipboardText,
+                    incognito = incognito,
+                    reverseLookupMap = reverseLookupMap
+                )
+                val userSnippets = prefixSnippetsForCode(
+                    code = "/",
+                    normalizedSnippets = normalizedSnippets,
+                    nowMillis = nowMillis,
+                    clipboardText = clipboardText,
+                    incognito = incognito,
+                    lastCommittedText = lastCommittedText
+                )
+                val seen = builtins.mapTo(HashSet()) { it.text }
+                val dedupUser = userSnippets.filter { it.text.isNotEmpty() && seen.add(it.text) }
+                return builtins + dedupUser
+            }
+            val exactSnippets = exactSnippetsForCode(
+                code = rawCode,
+                normalizedSnippets = normalizedSnippets,
+                nowMillis = nowMillis,
+                allowSlashAlias = false,
+                clipboardText = clipboardText,
+                incognito = incognito,
+                lastCommittedText = lastCommittedText
+            )
+            val prefixSnippets = prefixSnippetsForCode(
+                code = rawCode,
+                normalizedSnippets = normalizedSnippets,
+                nowMillis = nowMillis,
+                clipboardText = clipboardText,
+                incognito = incognito,
+                lastCommittedText = lastCommittedText
+            )
+            val query = rawCode.removePrefix("/").lowercase(Locale.ROOT)
+            val hasT9Digits = query.any { it in '2'..'9' }
+            val isExactBuiltin = hasExactBuiltinSlashMatch(query)
+            val allowBuiltinPrefixHints = !hasT9Digits || (exactSnippets.isEmpty() && prefixSnippets.isEmpty())
+            val builtins = slashBuiltinCandidates(
+                rawCode = rawCode,
+                nowMillis = nowMillis,
+                clipboardText = clipboardText,
+                incognito = incognito,
+                reverseLookupMap = reverseLookupMap,
+                includePrefixHints = allowBuiltinPrefixHints
+            )
+            val out = ArrayList<FlypyCandidate>(exactSnippets.size + builtins.size + prefixSnippets.size)
+            val seen = HashSet<String>()
+            fun addUnique(items: List<FlypyCandidate>) {
+                for (item in items) {
+                    val key = "${item.text}|${item.directCommand?.name.orEmpty()}"
+                    if (seen.add(key)) out.add(item)
+                }
+            }
+            addUnique(exactSnippets)
+            if (isExactBuiltin) {
+                addUnique(builtins)
+                addUnique(prefixSnippets)
+            } else {
+                addUnique(prefixSnippets)
+                addUnique(builtins)
+            }
+            return out
+        }
+
+        val dynamic = dynamicCommandCandidates(rawCode, nowMillis)
+        val exactSnippets = exactSnippetsForCode(
+            code = rawCode,
+            normalizedSnippets = normalizedSnippets,
+            nowMillis = nowMillis,
+            allowSlashAlias = dynamic.isNotEmpty(),
+            clipboardText = clipboardText,
+            incognito = incognito,
+            lastCommittedText = lastCommittedText
+        )
+        val prefixSnippets = prefixSnippetsForCode(
+            code = rawCode,
+            normalizedSnippets = normalizedSnippets,
+            nowMillis = nowMillis,
+            clipboardText = clipboardText,
+            incognito = incognito,
+            lastCommittedText = lastCommittedText
+        )
         if (rawCode == ";f") {
             val repeatList = if (lastCommittedText.isNotEmpty()) {
                 listOf(FlypyCandidate(text = lastCommittedText))
@@ -196,12 +591,13 @@ object CandidateMerger {
             }
             return exactSnippets + repeatList + prefixSnippets
         }
-        val dynamic = dynamicCommandCandidates(rawCode, nowMillis)
+        val seenTexts = exactSnippets.mapTo(HashSet()) { it.text }
+        val dedupDynamic = dynamic.filter { it.text !in seenTexts }
         val base = if (engineCandidates.isEmpty() && includeBuiltInQuickSymbols && rawCode.startsWith(";")) {
             DEFAULT_SEMICOLON_QUICK_SYMBOLS[rawCode]?.map { FlypyCandidate(it) }.orEmpty()
         } else {
             engineCandidates
         }
-        return exactSnippets + dynamic + base + prefixSnippets
+        return exactSnippets + dedupDynamic + base + prefixSnippets
     }
 }

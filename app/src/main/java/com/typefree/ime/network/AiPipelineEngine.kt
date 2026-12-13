@@ -55,6 +55,7 @@ import com.typefree.ime.network.asr.VolcengineSaucAsrClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -118,11 +119,20 @@ class AiPipelineEngine(
     private val geminiLiveAsrClient: StreamingAsrClient = GeminiLiveTranscribeClient(httpClient),
     private val localAiClient: LocalAiServiceClient? = null,
     private val localModelRegistry: LocalModelRegistry? = null,
-    private val clockMs: () -> Long = System::currentTimeMillis
+    private val clockMs: () -> Long = System::currentTimeMillis,
+    private val dictatePolishCallTimeoutMs: Long = DEFAULT_DICTATE_POLISH_CALL_TIMEOUT_MS
 ) {
 
     private val lastPrewarmedByOrigin = ConcurrentHashMap<String, Long>()
     private val activeLocalCompletionJob = AtomicReference<Job?>(null)
+
+    private fun resolveHttpClientForCall(callTimeoutMs: Long?): OkHttpClient {
+        if (callTimeoutMs == null || callTimeoutMs <= 0L) return httpClient
+        return httpClient.newBuilder()
+            .callTimeout(callTimeoutMs, TimeUnit.MILLISECONDS)
+            .readTimeout(callTimeoutMs, TimeUnit.MILLISECONDS)
+            .build()
+    }
 
     private fun currentRegistrySnapshot(): LocalModelRegistrySnapshot {
         return localModelRegistry?.snapshot?.value ?: LocalModelRegistrySnapshot()
@@ -382,6 +392,7 @@ class AiPipelineEngine(
                 }
             }
             is AsrRoute.None -> null
+            else -> null
         }
     }
 
@@ -533,18 +544,21 @@ class AiPipelineEngine(
                     // Voice Snippet 0ms Instant Expansion (before calling Stage 2 LLM)
                     if (effectiveIntent == VoiceIntentMode.DICTATE) {
                         SnippetMatcher.matchVoiceTranscript(rawTranscript, settings.snippets)?.let { matched ->
-                            val elapsed = (System.currentTimeMillis() - startMs) + if (usedLiveStream) sttTailWaitMs else 0L
-                            return@withContext Result.success(
-                                PipelineExecutionResult(
-                                    rawTranscript = rawTranscript,
-                                    finalOutput = matched.content,
-                                    latencyMs = elapsed,
-                                    modeSummary = "口令展开 (${matched.title})",
-                                    sttLatencyMs = sttElapsedMs,
-                                    llmLatencyMs = 0L,
-                                    usedStreamingAsr = usedLiveStream
+                            if (!SnippetMatcher.isDesktopOnlySnippetContent(matched.content)) {
+                                val expandedText = SnippetMatcher.expandPhraseTemplate(matched.content).text
+                                val elapsed = (System.currentTimeMillis() - startMs) + if (usedLiveStream) sttTailWaitMs else 0L
+                                return@withContext Result.success(
+                                    PipelineExecutionResult(
+                                        rawTranscript = rawTranscript,
+                                        finalOutput = expandedText,
+                                        latencyMs = elapsed,
+                                        modeSummary = "口令展开 (${matched.title})",
+                                        sttLatencyMs = sttElapsedMs,
+                                        llmLatencyMs = 0L,
+                                        usedStreamingAsr = usedLiveStream
+                                    )
                                 )
-                            )
+                            }
                         }
                     }
 
@@ -588,92 +602,137 @@ class AiPipelineEngine(
                     }
 
                     val isZh = AppStrings.isChinese(settings.appLanguage)
-                    val llmOutcome = if (chunks.size > 1 && effectiveIntent == VoiceIntentMode.DICTATE) {
-                        val semaphore = Semaphore(MAX_CONCURRENT_POLISH_CHUNKS)
-                        val chunkOutcomes = coroutineScope {
-                            chunks.mapIndexed { idx, chunkText ->
-                                async {
-                                    semaphore.withPermit {
-                                        val chunkContext = if (idx == 0) {
-                                            safeContext
-                                        } else {
-                                            chunks[idx - 1].takeLast(80)
-                                        }
-                                        val (sysPrompt, usrPrompt) = PromptBuilder.buildDictationPrompts(
-                                            rawSpeech = chunkText,
-                                            style = activeStyle,
-                                            targetAppName = targetAppName,
-                                            dictionary = settings.dictionary,
-                                            surroundingBeforeCursor = chunkContext,
-                                            isChineseLocale = isZh
-                                        )
-                                        executeLlmChatWithDiagnostics(
-                                            config = llmCfg,
-                                            systemPrompt = sysPrompt,
-                                            userPrompt = usrPrompt
-                                        )
-                                    }
-                                }
-                            }.awaitAll()
-                        }
-                        ChatCallOutcome(
-                            text = chunkOutcomes.mapIndexed { idx, outcome ->
-                                outcome.text.ifBlank { chunks[idx] }
-                            }.joinToString(""),
-                            diagnosticLog = chunkOutcomes.mapIndexed { idx, outcome ->
-                                "[Chunk ${idx + 1}/${chunkOutcomes.size}] ${outcome.diagnosticLog}"
-                            }.joinToString("\n"),
-                            tokenUsage = sumTokenUsages(chunkOutcomes.map { it.tokenUsage }),
-                            modelName = chunkOutcomes.firstOrNull { it.modelName.isNotBlank() }?.modelName
-                                ?: llmCfg.model.trim()
-                        )
+                    val polishCallTimeoutMs = if (effectiveIntent == VoiceIntentMode.DICTATE) {
+                        dictatePolishCallTimeoutMs
                     } else {
-                        val (sysPrompt, usrPrompt) = when (effectiveIntent) {
-                            VoiceIntentMode.SPEAK_TO_EDIT -> PromptBuilder.buildSpeakToEditPrompts(
-                                selectedText = selectedText,
-                                voiceInstruction = rawTranscript,
-                                style = activeStyle,
-                                dictionary = settings.dictionary,
-                                isChineseLocale = isZh
+                        null
+                    }
+                    val llmOutcomeRes = runCatching {
+                        if (chunks.size > 1 && effectiveIntent == VoiceIntentMode.DICTATE) {
+                            val semaphore = Semaphore(MAX_CONCURRENT_POLISH_CHUNKS)
+                            val chunkOutcomes = coroutineScope {
+                                chunks.mapIndexed { idx, chunkText ->
+                                    async {
+                                        semaphore.withPermit {
+                                            val chunkContext = if (idx == 0) {
+                                                safeContext
+                                            } else {
+                                                chunks[idx - 1].takeLast(80)
+                                            }
+                                            val (sysPrompt, usrPrompt) = PromptBuilder.buildDictationPrompts(
+                                                rawSpeech = chunkText,
+                                                style = activeStyle,
+                                                targetAppName = targetAppName,
+                                                dictionary = settings.dictionary,
+                                                surroundingBeforeCursor = chunkContext,
+                                                isChineseLocale = isZh
+                                            )
+                                            executeLlmChatWithDiagnostics(
+                                                config = llmCfg,
+                                                systemPrompt = sysPrompt,
+                                                userPrompt = usrPrompt,
+                                                callTimeoutMs = polishCallTimeoutMs
+                                            )
+                                        }
+                                    }
+                                }.awaitAll()
+                            }
+                            ChatCallOutcome(
+                                text = chunkOutcomes.mapIndexed { idx, outcome ->
+                                    outcome.text.ifBlank { chunks[idx] }
+                                }.joinToString(""),
+                                diagnosticLog = chunkOutcomes.mapIndexed { idx, outcome ->
+                                    "[Chunk ${idx + 1}/${chunkOutcomes.size}] ${outcome.diagnosticLog}"
+                                }.joinToString("\n"),
+                                tokenUsage = sumTokenUsages(chunkOutcomes.map { it.tokenUsage }),
+                                modelName = chunkOutcomes.firstOrNull { it.modelName.isNotBlank() }?.modelName
+                                    ?: llmCfg.model.trim()
                             )
-                            VoiceIntentMode.HELP_ME_WRITE -> PromptBuilder.buildHelpMeWritePrompts(
-                                voiceInstruction = PromptBuilder.combineAttitudeAndVoiceInstruction(
-                                    attitudeInstruction = attitudeInstruction,
-                                    voiceTranscript = rawTranscript,
+                        } else {
+                            val (sysPrompt, usrPrompt) = when (effectiveIntent) {
+                                VoiceIntentMode.SPEAK_TO_EDIT -> PromptBuilder.buildSpeakToEditPrompts(
+                                    selectedText = selectedText,
+                                    voiceInstruction = rawTranscript,
+                                    style = activeStyle,
+                                    dictionary = settings.dictionary,
                                     isChineseLocale = isZh
-                                ),
-                                style = activeStyle,
-                                targetAppName = targetAppName,
-                                dictionary = settings.dictionary,
-                                surroundingBeforeCursor = safeContext,
-                                editorDraft = editorDraft,
-                                isChineseLocale = isZh
-                            )
-                            VoiceIntentMode.TRANSLATE -> PromptBuilder.buildTranslatePrompts(
-                                rawSpeech = rawTranscript,
-                                targetLanguage = translateTargetLanguage,
-                                style = activeStyle,
-                                dictionary = settings.dictionary,
-                                isChineseLocale = isZh
-                            )
-                            VoiceIntentMode.DICTATE -> PromptBuilder.buildDictationPrompts(
-                                rawSpeech = rawTranscript,
-                                style = activeStyle,
-                                targetAppName = targetAppName,
-                                dictionary = settings.dictionary,
-                                surroundingBeforeCursor = safeContext,
-                                isChineseLocale = isZh
+                                )
+                                VoiceIntentMode.HELP_ME_WRITE -> PromptBuilder.buildHelpMeWritePrompts(
+                                    voiceInstruction = PromptBuilder.combineAttitudeAndVoiceInstruction(
+                                        attitudeInstruction = attitudeInstruction,
+                                        voiceTranscript = rawTranscript,
+                                        isChineseLocale = isZh
+                                    ),
+                                    style = activeStyle,
+                                    targetAppName = targetAppName,
+                                    dictionary = settings.dictionary,
+                                    surroundingBeforeCursor = safeContext,
+                                    editorDraft = editorDraft,
+                                    isChineseLocale = isZh
+                                )
+                                VoiceIntentMode.TRANSLATE -> PromptBuilder.buildTranslatePrompts(
+                                    rawSpeech = rawTranscript,
+                                    targetLanguage = translateTargetLanguage,
+                                    style = activeStyle,
+                                    dictionary = settings.dictionary,
+                                    isChineseLocale = isZh
+                                )
+                                VoiceIntentMode.DICTATE -> PromptBuilder.buildDictationPrompts(
+                                    rawSpeech = rawTranscript,
+                                    style = activeStyle,
+                                    targetAppName = targetAppName,
+                                    dictionary = settings.dictionary,
+                                    surroundingBeforeCursor = safeContext,
+                                    isChineseLocale = isZh
+                                )
+                            }
+                            val streamTap: ((String) -> Unit)? =
+                                if (!EndpointResolver.isGeminiNativeHttpUrl(llmCfg.baseUrl)) ({}) else null
+                            executeLlmChatWithDiagnostics(
+                                config = llmCfg,
+                                systemPrompt = sysPrompt,
+                                userPrompt = usrPrompt,
+                                onStreamingTextUpdate = streamTap,
+                                callTimeoutMs = polishCallTimeoutMs
                             )
                         }
-                        val streamTap: ((String) -> Unit)? =
-                            if (!EndpointResolver.isGeminiNativeHttpUrl(llmCfg.baseUrl)) ({}) else null
-                        executeLlmChatWithDiagnostics(
-                            config = llmCfg,
-                            systemPrompt = sysPrompt,
-                            userPrompt = usrPrompt,
-                            onStreamingTextUpdate = streamTap
-                        )
                     }
+                    if (llmOutcomeRes.isFailure) {
+                        val polishErr = llmOutcomeRes.exceptionOrNull()!!
+                        if (polishErr is CancellationException && polishErr !is TimeoutCancellationException) {
+                            throw polishErr
+                        }
+                        if (effectiveIntent == VoiceIntentMode.DICTATE &&
+                            rawTranscript.isNotBlank() &&
+                            shouldDegradeCloudDictatePolishToRaw(polishErr)
+                        ) {
+                            val llmElapsedMs = (System.currentTimeMillis() - llmStart).coerceAtLeast(0L)
+                            val totalPostReleaseMs = (System.currentTimeMillis() - startMs) +
+                                if (usedLiveStream) sttTailWaitMs else 0L
+                            val routeLabel = CLOUD_POLISH_DEGRADED_MODE_SUMMARY
+                            ImeDiagnosticLogger.record(
+                                category = "CLOUD_POLISH_FALLBACK",
+                                event = "dual_stage_raw_passthrough",
+                                detail = "err=${ImeDiagnosticLogger.classifyVoiceErrorCode(polishErr)} timeoutMs=$dictatePolishCallTimeoutMs rawLen=${rawTranscript.length}"
+                            )
+                            return@withContext Result.success(
+                                PipelineExecutionResult(
+                                    rawTranscript = rawTranscript,
+                                    finalOutput = rawTranscript,
+                                    latencyMs = totalPostReleaseMs,
+                                    modeSummary = routeLabel,
+                                    sttLatencyMs = sttElapsedMs,
+                                    llmLatencyMs = llmElapsedMs,
+                                    sttProviderLabel = sttBadge,
+                                    usedStreamingAsr = usedLiveStream,
+                                    diagnosticLog = "STT [$sttBadge]: ${sttElapsedMs} ms (streaming=$usedLiveStream)\nCloud polish degraded to raw: ${polishErr.message.orEmpty()}",
+                                    executionSource = ExecutionSource.CLOUD
+                                )
+                            )
+                        }
+                        throw polishErr
+                    }
+                    val llmOutcome = llmOutcomeRes.getOrThrow()
                     val polished = llmOutcome.text
                     val llmElapsedMs = (System.currentTimeMillis() - llmStart).coerceAtLeast(0L)
                     val totalPostReleaseMs = (System.currentTimeMillis() - startMs) +
@@ -886,6 +945,7 @@ class AiPipelineEngine(
                     IllegalStateException(routeBlockMessage(reason, "尚未配置可用语音识别引擎"))
                 )
             }
+            else -> return Result.failure(IllegalStateException("尚未配置可用语音识别引擎"))
         }
 
         if (rawTranscript.isBlank() || isHallucinatedSilence(rawTranscript)) {
@@ -895,21 +955,24 @@ class AiPipelineEngine(
         // Voice Snippet 0ms Instant Expansion (runs even on local raw passthrough)
         if (effectiveIntent == VoiceIntentMode.DICTATE) {
             SnippetMatcher.matchVoiceTranscript(rawTranscript, settings.snippets)?.let { matched ->
-                val elapsed = (System.currentTimeMillis() - startMs) + if (usedLiveStream) sttTailWaitMs else 0L
-                val metrics = if (asrUsedLocal) formatLocalMetricsSummary(includeSlmMetrics = false) else ""
-                return Result.success(
-                    PipelineExecutionResult(
-                        rawTranscript = rawTranscript,
-                        finalOutput = matched.content,
-                        latencyMs = elapsed,
-                        modeSummary = "口令展开 (${matched.title})",
-                        sttLatencyMs = sttElapsedMs,
-                        llmLatencyMs = 0L,
-                        usedStreamingAsr = usedLiveStream,
-                        executionSource = if (asrUsedLocal) ExecutionSource.LOCAL_RAW_PASSTHROUGH else ExecutionSource.CLOUD,
-                        localMetricsSummary = metrics
+                if (!SnippetMatcher.isDesktopOnlySnippetContent(matched.content)) {
+                    val expandedText = SnippetMatcher.expandPhraseTemplate(matched.content).text
+                    val elapsed = (System.currentTimeMillis() - startMs) + if (usedLiveStream) sttTailWaitMs else 0L
+                    val metrics = if (asrUsedLocal) formatLocalMetricsSummary(includeSlmMetrics = false) else ""
+                    return Result.success(
+                        PipelineExecutionResult(
+                            rawTranscript = rawTranscript,
+                            finalOutput = expandedText,
+                            latencyMs = elapsed,
+                            modeSummary = "口令展开 (${matched.title})",
+                            sttLatencyMs = sttElapsedMs,
+                            llmLatencyMs = 0L,
+                            usedStreamingAsr = usedLiveStream,
+                            executionSource = if (asrUsedLocal) ExecutionSource.LOCAL_RAW_PASSTHROUGH else ExecutionSource.CLOUD,
+                            localMetricsSummary = metrics
+                        )
                     )
-                )
+                }
             }
         }
 
@@ -989,7 +1052,12 @@ class AiPipelineEngine(
                             targetAppName = targetAppName,
                             attitudeInstruction = attitudeInstruction,
                             editorDraft = editorDraft,
-                            preferMultimodalFallback = false
+                            preferMultimodalFallback = false,
+                            callTimeoutMs = if (effectiveIntent == VoiceIntentMode.DICTATE) {
+                                dictatePolishCallTimeoutMs
+                            } else {
+                                null
+                            }
                         )
                         ImeDiagnosticLogger.record(
                             category = "LOCAL_FALLBACK",
@@ -1060,6 +1128,11 @@ class AiPipelineEngine(
                 }
                 onStageChanged(PipelineStage.POLISHING_LLM)
                 val llmStart = System.currentTimeMillis()
+                val polishCallTimeoutMs = if (effectiveIntent == VoiceIntentMode.DICTATE) {
+                    dictatePolishCallTimeoutMs
+                } else {
+                    null
+                }
                 val cloudRes = executeCloudTextStageForVoice(
                     settings = settings,
                     effectiveIntent = effectiveIntent,
@@ -1071,7 +1144,8 @@ class AiPipelineEngine(
                     targetAppName = targetAppName,
                     attitudeInstruction = attitudeInstruction,
                     editorDraft = editorDraft,
-                    preferMultimodalFallback = textRoute is TextRoute.CloudMultimodalTextFallback
+                    preferMultimodalFallback = textRoute is TextRoute.CloudMultimodalTextFallback,
+                    callTimeoutMs = polishCallTimeoutMs
                 )
                 val llmElapsedMs = (System.currentTimeMillis() - llmStart).coerceAtLeast(0L)
                 cloudRes.fold(
@@ -1103,7 +1177,43 @@ class AiPipelineEngine(
                         )
                     },
                     onFailure = { err ->
-                        Result.failure(err)
+                        if (err is CancellationException && err !is TimeoutCancellationException) {
+                            throw err
+                        }
+                        if (effectiveIntent == VoiceIntentMode.DICTATE &&
+                            rawTranscript.isNotBlank() &&
+                            shouldDegradeCloudDictatePolishToRaw(err)
+                        ) {
+                            val elapsed = (System.currentTimeMillis() - startMs) + if (usedLiveStream) sttTailWaitMs else 0L
+                            val metrics = if (asrUsedLocal) formatLocalMetricsSummary(includeSlmMetrics = false) else ""
+                            val routeSum = CLOUD_POLISH_DEGRADED_MODE_SUMMARY
+                            ImeDiagnosticLogger.record(
+                                category = "CLOUD_POLISH_FALLBACK",
+                                event = "routed_cloud_raw_passthrough",
+                                detail = "err=${ImeDiagnosticLogger.classifyVoiceErrorCode(err)} timeoutMs=$dictatePolishCallTimeoutMs rawLen=${rawTranscript.length}"
+                            )
+                            Result.success(
+                                PipelineExecutionResult(
+                                    rawTranscript = rawTranscript,
+                                    finalOutput = rawTranscript,
+                                    latencyMs = elapsed,
+                                    modeSummary = routeSum,
+                                    sttLatencyMs = sttElapsedMs,
+                                    llmLatencyMs = llmElapsedMs,
+                                    sttProviderLabel = asrLabel,
+                                    usedStreamingAsr = usedLiveStream,
+                                    diagnosticLog = "Cloud polish degraded to raw: ${err.message.orEmpty()}",
+                                    executionSource = if (asrUsedLocal) {
+                                        ExecutionSource.LOCAL_RAW_PASSTHROUGH
+                                    } else {
+                                        ExecutionSource.CLOUD
+                                    },
+                                    localMetricsSummary = metrics
+                                )
+                            )
+                        } else {
+                            Result.failure(err)
+                        }
                     }
                 )
             }
@@ -1113,6 +1223,7 @@ class AiPipelineEngine(
                     IllegalStateException(routeBlockMessage(textRoute.reason, "尚未配置可用文本润色引擎"))
                 )
             }
+            else -> Result.failure(IllegalStateException("尚未配置可用文本润色引擎"))
         }
     }
 
@@ -1345,7 +1456,8 @@ class AiPipelineEngine(
         targetAppName: String,
         attitudeInstruction: String,
         editorDraft: String,
-        preferMultimodalFallback: Boolean
+        preferMultimodalFallback: Boolean,
+        callTimeoutMs: Long? = null
     ): Result<Pair<ChatCallOutcome, String>> {
         return runCatching {
             val llmCfg = resolveEffectiveLlmConfig(settings)
@@ -1371,7 +1483,8 @@ class AiPipelineEngine(
                 val outcome = executeCloudMultimodalTextFallback(
                     settings = settings,
                     sysPrompt = sysPrompt,
-                    usrPrompt = usrPrompt
+                    usrPrompt = usrPrompt,
+                    callTimeoutMs = callTimeoutMs
                 )
                 outcome to mmCfg.model.substringAfterLast('/').ifBlank { "多模态" }
             } else {
@@ -1401,7 +1514,8 @@ class AiPipelineEngine(
                                         config = llmCfg,
                                         systemPrompt = sysPrompt,
                                         userPrompt = usrPrompt,
-                                        onStreamingTextUpdate = streamTap
+                                        onStreamingTextUpdate = streamTap,
+                                        callTimeoutMs = callTimeoutMs
                                     )
                                 }
                             }
@@ -1438,7 +1552,8 @@ class AiPipelineEngine(
                         config = llmCfg,
                         systemPrompt = sysPrompt,
                         userPrompt = usrPrompt,
-                        onStreamingTextUpdate = streamTap
+                        onStreamingTextUpdate = streamTap,
+                        callTimeoutMs = callTimeoutMs
                     )
                 }
                 outcome to llmCfg.model.substringAfterLast('/').ifBlank { "LLM" }
@@ -1505,7 +1620,8 @@ class AiPipelineEngine(
         imageJpegBase64: String = "",
         geminiMaxOutputTokens: Int? = null,
         onThinkingStarted: (() -> Unit)? = null,
-        onStreamingTextUpdate: ((String) -> Unit)? = null
+        onStreamingTextUpdate: ((String) -> Unit)? = null,
+        callTimeoutMs: Long? = null
     ): ChatCallOutcome {
         val mmCfg = settings.multimodalConfig
         if (mmCfg.apiKey.isBlank() && !isLocalEndpoint(mmCfg.baseUrl)) {
@@ -1518,7 +1634,8 @@ class AiPipelineEngine(
                 imageJpegBase64 = imageJpegBase64,
                 maxOutputTokens = geminiMaxOutputTokens,
                 onThinkingStarted = onThinkingStarted,
-                onStreamingTextUpdate = onStreamingTextUpdate
+                onStreamingTextUpdate = onStreamingTextUpdate,
+                callTimeoutMs = callTimeoutMs
             )
             MultimodalProtocol.OPENAI_AUDIO_CHAT -> executeLlmChatWithDiagnostics(
                 config = LlmConfig(
@@ -1534,7 +1651,8 @@ class AiPipelineEngine(
                 fallbackGeminiConfig = resolveAvailableGeminiVisionConfig(settings),
                 geminiMaxOutputTokens = geminiMaxOutputTokens,
                 onThinkingStarted = onThinkingStarted,
-                onStreamingTextUpdate = onStreamingTextUpdate
+                onStreamingTextUpdate = onStreamingTextUpdate,
+                callTimeoutMs = callTimeoutMs
             )
         }
     }
@@ -1987,7 +2105,8 @@ class AiPipelineEngine(
         fallbackGeminiConfig: MultimodalConfig? = null,
         geminiMaxOutputTokens: Int? = null,
         onThinkingStarted: (() -> Unit)? = null,
-        onStreamingTextUpdate: ((String) -> Unit)? = null
+        onStreamingTextUpdate: ((String) -> Unit)? = null,
+        callTimeoutMs: Long? = null
     ): ChatCallOutcome {
         if (EndpointResolver.isGeminiNativeHttpUrl(config.baseUrl)) {
             return callGeminiTextOnlyWithDiagnostics(
@@ -2004,7 +2123,8 @@ class AiPipelineEngine(
                 imageJpegBase64 = imageJpegBase64,
                 maxOutputTokens = geminiMaxOutputTokens,
                 onThinkingStarted = onThinkingStarted,
-                onStreamingTextUpdate = onStreamingTextUpdate
+                onStreamingTextUpdate = onStreamingTextUpdate,
+                callTimeoutMs = callTimeoutMs
             )
         }
         if (imageJpegBase64.isNotBlank()) {
@@ -2017,7 +2137,8 @@ class AiPipelineEngine(
                             imageJpegBase64 = imageJpegBase64,
                             maxOutputTokens = geminiMaxOutputTokens,
                             onThinkingStarted = onThinkingStarted,
-                            onStreamingTextUpdate = onStreamingTextUpdate
+                            onStreamingTextUpdate = onStreamingTextUpdate,
+                            callTimeoutMs = callTimeoutMs
                         )
                     }
                     visionAttempt.getOrNull()?.let { return it }
@@ -2028,7 +2149,8 @@ class AiPipelineEngine(
                     userPrompt = userPrompt,
                     imageJpegBase64 = "",
                     onThinkingStarted = onThinkingStarted,
-                    onStreamingTextUpdate = onStreamingTextUpdate
+                    onStreamingTextUpdate = onStreamingTextUpdate,
+                    callTimeoutMs = callTimeoutMs
                 )
             }
             val openAiVisionAttempt = runCatching {
@@ -2038,7 +2160,8 @@ class AiPipelineEngine(
                     userPrompt = userPrompt,
                     imageJpegBase64 = imageJpegBase64,
                     onThinkingStarted = onThinkingStarted,
-                    onStreamingTextUpdate = onStreamingTextUpdate
+                    onStreamingTextUpdate = onStreamingTextUpdate,
+                    callTimeoutMs = callTimeoutMs
                 )
             }
             openAiVisionAttempt.getOrNull()?.let { return it }
@@ -2054,7 +2177,8 @@ class AiPipelineEngine(
                         imageJpegBase64 = imageJpegBase64,
                         maxOutputTokens = geminiMaxOutputTokens,
                         onThinkingStarted = onThinkingStarted,
-                        onStreamingTextUpdate = onStreamingTextUpdate
+                        onStreamingTextUpdate = onStreamingTextUpdate,
+                        callTimeoutMs = callTimeoutMs
                     )
                 }
                 geminiFallback.getOrNull()?.let { return it }
@@ -2066,7 +2190,8 @@ class AiPipelineEngine(
             userPrompt = userPrompt,
             imageJpegBase64 = "",
             onThinkingStarted = onThinkingStarted,
-            onStreamingTextUpdate = onStreamingTextUpdate
+            onStreamingTextUpdate = onStreamingTextUpdate,
+            callTimeoutMs = callTimeoutMs
         )
     }
 
@@ -3165,7 +3290,8 @@ class AiPipelineEngine(
         userPrompt: String,
         imageJpegBase64: String = "",
         onThinkingStarted: (() -> Unit)? = null,
-        onStreamingTextUpdate: ((String) -> Unit)? = null
+        onStreamingTextUpdate: ((String) -> Unit)? = null,
+        callTimeoutMs: Long? = null
     ): ChatCallOutcome {
         val url = EndpointResolver.resolveChatEndpoint(config.baseUrl)
         val includeTemp = !isSamplingTemperatureDeprecated(config.model)
@@ -3264,7 +3390,7 @@ class AiPipelineEngine(
                 reqBuilder.header("Authorization", "Bearer ${config.apiKey.trim()}")
             }
             val t0 = System.nanoTime()
-            httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+            resolveHttpClientForCall(callTimeoutMs).newCall(reqBuilder.build()).execute().use { resp ->
                 if (resp.code !in 200..299 || !attemptStream) {
                     val headerMs = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(1L)
                     val text = resp.body?.string().orEmpty()
@@ -3477,7 +3603,8 @@ class AiPipelineEngine(
         imageJpegBase64: String = "",
         maxOutputTokens: Int? = null,
         onThinkingStarted: (() -> Unit)? = null,
-        onStreamingTextUpdate: ((String) -> Unit)? = null
+        onStreamingTextUpdate: ((String) -> Unit)? = null,
+        callTimeoutMs: Long? = null
     ): ChatCallOutcome {
         val parts = JsonArray().apply {
             add(JsonObject().apply {
@@ -3497,7 +3624,8 @@ class AiPipelineEngine(
             parts = parts,
             maxOutputTokens = maxOutputTokens,
             onThinkingStarted = onThinkingStarted,
-            onStreamingTextUpdate = onStreamingTextUpdate
+            onStreamingTextUpdate = onStreamingTextUpdate,
+            callTimeoutMs = callTimeoutMs
         )
     }
 
@@ -3506,7 +3634,8 @@ class AiPipelineEngine(
         parts: JsonArray,
         maxOutputTokens: Int? = null,
         onThinkingStarted: (() -> Unit)? = null,
-        onStreamingTextUpdate: ((String) -> Unit)? = null
+        onStreamingTextUpdate: ((String) -> Unit)? = null,
+        callTimeoutMs: Long? = null
     ): ChatCallOutcome {
         val useStream = onStreamingTextUpdate != null
         val nonStreamUrl = EndpointResolver.resolveGeminiEndpoint(config.baseUrl, config.model, config.apiKey)
@@ -3567,7 +3696,7 @@ class AiPipelineEngine(
                 reqBuilder.header("x-goog-api-key", config.apiKey.trim())
             }
             val t0 = System.nanoTime()
-            httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+            resolveHttpClientForCall(callTimeoutMs).newCall(reqBuilder.build()).execute().use { resp ->
                 if (resp.code !in 200..299 || !attemptStream) {
                     val ms = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(1L)
                     val text = resp.body?.string().orEmpty()
@@ -3770,6 +3899,9 @@ class AiPipelineEngine(
         )
 
         private const val PREWARM_COOLDOWN_MS = 25_000L
+        const val DEFAULT_DICTATE_POLISH_CALL_TIMEOUT_MS = 5_000L
+        const val CLOUD_POLISH_DEGRADED_MODE_SUMMARY = "云端直出 (润色超时/降级)"
+        private val HTTP_STATUS_IN_ERROR_REGEX = Regex("""(?:接口错误\s*\(|HTTP\s+)(\d{3})""")
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val SPECIAL_TOKEN_REGEX = Regex("<\\|[^|]+\\|>")
         private val THINK_BLOCK_REGEX = Regex("<think>[\\s\\S]*?</think>", RegexOption.IGNORE_CASE)
@@ -3791,6 +3923,28 @@ class AiPipelineEngine(
             .readTimeout(60, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
+
+        internal fun shouldDegradeCloudDictatePolishToRaw(err: Throwable): Boolean {
+            if (err is TimeoutCancellationException) return true
+            if (err is CancellationException) return false
+            if (err is InterruptedIOException) return true
+            if (err is IOException) {
+                val primaryLine = err.message.orEmpty().substringBefore('\n')
+                val httpCode = HTTP_STATUS_IN_ERROR_REGEX.find(primaryLine)
+                    ?.groupValues
+                    ?.getOrNull(1)
+                    ?.toIntOrNull()
+                if (httpCode != null) {
+                    return httpCode == 408 || httpCode == 429 || httpCode in 500..599
+                }
+                return true
+            }
+            val cause = err.cause
+            if (cause != null && cause !== err) {
+                return shouldDegradeCloudDictatePolishToRaw(cause)
+            }
+            return false
+        }
 
         private fun thinkingCacheKey(baseUrl: String, model: String, mode: ThinkingMode): String =
             "${baseUrl.trim().lowercase()}|${model.trim().lowercase()}|${mode.name}"

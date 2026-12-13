@@ -76,6 +76,7 @@ enum class KeyGestureActionKind(val title: String) {
     EDITOR_SHORTCUT("编辑快捷操作"),
     T9_LETTER_STRIP("字母滑选条"),
     SPACE_DEFAULT_HOLD("跟随空格长按设置"),
+    HIDE_KEYBOARD("收起键盘"),
     NONE("禁用");
 
     fun titleFor(lang: AppLang): String = when (this) {
@@ -86,6 +87,7 @@ enum class KeyGestureActionKind(val title: String) {
         EDITOR_SHORTCUT -> AppStrings.pick(lang, "编辑快捷操作", "Edit Shortcut", "編輯快捷操作")
         T9_LETTER_STRIP -> AppStrings.pick(lang, "字母/数字滑选条", "Letter/Digit Strip", "字母/數字滑選條")
         SPACE_DEFAULT_HOLD -> AppStrings.pick(lang, "跟随空格长按设置", "Follow Space Hold", "跟隨空白鍵長按設定")
+        HIDE_KEYBOARD -> AppStrings.pick(lang, "收起键盘", "Hide Keyboard", "收起鍵盤")
         NONE -> AppStrings.pick(lang, "禁用", "Disabled", "停用")
     }
 
@@ -97,6 +99,7 @@ enum class KeyGestureActionKind(val title: String) {
         EDITOR_SHORTCUT -> KeyGestureActionType.EDITOR_SHORTCUT
         T9_LETTER_STRIP -> KeyGestureActionType.T9_LETTER_STRIP
         SPACE_DEFAULT_HOLD -> KeyGestureActionType.SPACE_DEFAULT_HOLD
+        HIDE_KEYBOARD -> KeyGestureActionType.HIDE_KEYBOARD
         NONE -> KeyGestureActionType.NONE
     }
 
@@ -107,6 +110,7 @@ enum class KeyGestureActionKind(val title: String) {
             UNDO_LAST,
             REPEAT_LAST,
             EDITOR_SHORTCUT,
+            HIDE_KEYBOARD,
             NONE
         )
 
@@ -127,6 +131,7 @@ enum class KeyGestureActionKind(val title: String) {
             KeyGestureActionType.EDITOR_SHORTCUT -> EDITOR_SHORTCUT
             KeyGestureActionType.T9_LETTER_STRIP -> T9_LETTER_STRIP
             KeyGestureActionType.SPACE_DEFAULT_HOLD -> SPACE_DEFAULT_HOLD
+            KeyGestureActionType.HIDE_KEYBOARD -> HIDE_KEYBOARD
             KeyGestureActionType.NONE -> NONE
         }
     }
@@ -219,8 +224,8 @@ object KeyGestureConfigCodec {
     val ALL_KEYS: List<Char> = KeyGestureConfig.ALL_QWERTY_KEYS
     val ALL_T9_KEYS: List<Char> = KeyGestureConfig.ALL_T9_KEYS
 
-    private fun coreDefault(): KeyGestureProfile =
-        KeyGestureConfig.defaultProfile(isChinese = true, showNumberRow = false)
+    private fun coreDefault(isChinese: Boolean = true): KeyGestureProfile =
+        KeyGestureConfig.defaultProfile(isChinese = isChinese, showNumberRow = false)
 
     private fun coreT9Default(): T9KeyGestureProfile =
         KeyGestureConfig.defaultT9Profile()
@@ -259,22 +264,23 @@ object KeyGestureConfigCodec {
 
     fun defaultLongPressMap(): Map<Char, KeyGestureBindingSpec> = defaultProfile().longPress
 
-    fun defaultProfile(): KeyGestureProfileSpec = fromCoreProfile(coreDefault())
+    fun defaultProfile(isChinese: Boolean = true): KeyGestureProfileSpec =
+        fromCoreProfile(coreDefault(isChinese))
 
-    fun fromJsonOrDefault(rawJson: String): KeyGestureProfileSpec {
-        return fromCoreProfile(KeyGestureConfig.fromJson(rawJson, coreDefault()))
+    fun fromJsonOrDefault(rawJson: String, isChinese: Boolean = true): KeyGestureProfileSpec {
+        return fromCoreProfile(KeyGestureConfig.fromJson(rawJson, coreDefault(isChinese)))
     }
 
     fun toJson(profile: KeyGestureProfileSpec): String {
         return KeyGestureConfig.toJson(toCoreProfile(profile))
     }
 
-    fun toDeltaJson(profile: KeyGestureProfileSpec): String {
-        return KeyGestureConfig.toDeltaJson(toCoreProfile(profile), coreDefault())
+    fun toDeltaJson(profile: KeyGestureProfileSpec, isChinese: Boolean = true): String {
+        return KeyGestureConfig.toDeltaJson(toCoreProfile(profile), coreDefault(isChinese))
     }
 
-    fun isCustomized(profile: KeyGestureProfileSpec): Boolean {
-        val def = defaultProfile()
+    fun isCustomized(profile: KeyGestureProfileSpec, isChinese: Boolean = true): Boolean {
+        val def = defaultProfile(isChinese)
         return profile.swipeUp != def.swipeUp ||
             profile.longPress != def.longPress ||
             profile.swipeDown != def.swipeDown
@@ -357,12 +363,18 @@ fun KeyGestureCustomizerCard(
         mutableIntStateOf(if (settings.inputScheme == InputScheme.RIME_T9_PINYIN) 1 else 0)
     } // 0 = 26-Key QWERTY, 1 = 9-Key T9
 
-    val qwertyProfile = remember(settings.customKeyGesturesJson) {
-        KeyGestureConfigCodec.fromJsonOrDefault(settings.customKeyGesturesJson)
+    var previewChineseDefaults by rememberSaveable(settings.lastQwertyIsChinese) {
+        mutableStateOf(settings.lastQwertyIsChinese)
     }
-    val qwertyDefaults = remember { KeyGestureConfigCodec.defaultProfile() }
-    val hasQwertyChanges = remember(qwertyProfile) {
-        KeyGestureConfigCodec.isCustomized(qwertyProfile)
+
+    val qwertyProfile = remember(settings.customKeyGesturesJson, previewChineseDefaults) {
+        KeyGestureConfigCodec.fromJsonOrDefault(settings.customKeyGesturesJson, isChinese = previewChineseDefaults)
+    }
+    val qwertyDefaults = remember(previewChineseDefaults) {
+        KeyGestureConfigCodec.defaultProfile(isChinese = previewChineseDefaults)
+    }
+    val hasQwertyChanges = remember(qwertyProfile, previewChineseDefaults) {
+        KeyGestureConfigCodec.isCustomized(qwertyProfile, isChinese = previewChineseDefaults)
     }
 
     val t9Profile = remember(settings.customT9KeyGesturesJson) {
@@ -545,6 +557,45 @@ fun KeyGestureCustomizerCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+
+            if (keyboardModeTab == 0) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = previewChineseDefaults,
+                        onClick = { previewChineseDefaults = true },
+                        label = {
+                            Text(
+                                text = tr("中文态默认标点", "Chinese Defaults", "中文態預設標點"),
+                                fontSize = 11.5.sp
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = TypeFreeEmerald.copy(alpha = 0.16f),
+                            selectedLabelColor = TypeFreeEmerald
+                        )
+                    )
+                    FilterChip(
+                        selected = !previewChineseDefaults,
+                        onClick = { previewChineseDefaults = false },
+                        label = {
+                            Text(
+                                text = tr("英文态半角标点", "English ASCII Defaults", "英文態半形標點"),
+                                fontSize = 11.5.sp
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = TypeFreeEmerald.copy(alpha = 0.16f),
+                            selectedLabelColor = TypeFreeEmerald
+                        )
+                    )
+                }
             }
 
             // Legend
@@ -777,8 +828,8 @@ fun KeyGestureCustomizerCard(
                     longPress = updatedLong,
                     swipeDown = updatedDown
                 )
-                val newJson = if (KeyGestureConfigCodec.isCustomized(updatedProfile)) {
-                    KeyGestureConfigCodec.toDeltaJson(updatedProfile)
+                val newJson = if (KeyGestureConfigCodec.isCustomized(updatedProfile, isChinese = previewChineseDefaults)) {
+                    KeyGestureConfigCodec.toDeltaJson(updatedProfile, isChinese = previewChineseDefaults)
                 } else {
                     ""
                 }
@@ -1008,6 +1059,10 @@ private fun KeyGestureBindingDialog(
             KeyGestureActionKind.REPEAT_LAST -> KeyGestureBindingSpec(
                 type = KeyGestureActionKind.REPEAT_LAST,
                 label = label.trim().ifEmpty { "重复" }
+            )
+            KeyGestureActionKind.HIDE_KEYBOARD -> KeyGestureBindingSpec(
+                type = KeyGestureActionKind.HIDE_KEYBOARD,
+                label = "收起"
             )
             KeyGestureActionKind.EDITOR_SHORTCUT -> {
                 val opt = EditorShortcutOption.entries.firstOrNull { it.wireName == shortcut }
@@ -1346,6 +1401,17 @@ private fun KeyGestureBindingDialog(
                                 "触发后重复输入上一次已上屏的文字。",
                                 "Commits the previously entered text again when triggered.",
                                 "觸發後重複輸入上一次已上屏的文字。"
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    KeyGestureActionKind.HIDE_KEYBOARD -> {
+                        Text(
+                            text = tr(
+                                "触发后立即收起当前键盘。",
+                                "Dismisses the keyboard immediately when triggered.",
+                                "觸發後立即收起目前鍵盤。"
                             ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
