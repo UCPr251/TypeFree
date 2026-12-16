@@ -686,16 +686,13 @@ class CandidatePaginationAndBigCharset41448Test {
         assertTrue(only41448Plan.downloadBigCharset41448)
         assertNull(only41448Plan.grammarModelId)
 
-        // Verify all 3 Android dictionary download screens wire 41448 & Onboarding wires Wanxiang LTS
+        // Verify Android dictionary download screens wire 41448 & Onboarding wires Wanxiang LTS
         val root = resolveProjectRoot()
         val studioSrc = File(root, "app/src/main/java/com/typefree/ime/ui/screens/KeyboardStudioScreen.kt").readText()
-        val dictSrc = File(root, "app/src/main/java/com/typefree/ime/ui/screens/DictionaryScreen.kt").readText()
         val onboardingSrc = File(root, "app/src/main/java/com/typefree/ime/ui/screens/OnboardingFlowScreen.kt").readText()
 
         assertTrue(studioSrc.contains("downloadBigCharset41448Dictionary"))
         assertTrue(studioSrc.contains("removeBigCharset41448Dictionary"))
-        assertTrue(dictSrc.contains("downloadBigCharset41448Dictionary"))
-        assertTrue(dictSrc.contains("removeBigCharset41448Dictionary"))
         assertTrue(onboardingSrc.contains("PACK_BIG_CHARSET_41448"))
         assertTrue(onboardingSrc.contains("PACK_GRAM_WANXIANG"))
         assertTrue(onboardingSrc.contains("downloadBigCharset41448 = plan.downloadBigCharset41448"))

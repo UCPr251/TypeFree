@@ -2,7 +2,11 @@ package com.typefree.ime.ime.engine
 
 import android.content.Context
 import com.typefree.core.ime.enhancer.BriefPrefixIndex
+import com.typefree.core.ime.enhancer.CodetableAutoEncoder
+import com.typefree.core.ime.enhancer.CommandScope
 import com.typefree.core.ime.enhancer.ContextTriggerDictManager
+import com.typefree.core.ime.enhancer.DdcmdCompatibilityParser
+import com.typefree.core.ime.enhancer.DdcmdParseResult
 import com.typefree.core.ime.enhancer.OpenWordFrequencyTable
 import com.typefree.core.ime.enhancer.DirectCommandEngine
 import com.typefree.core.ime.enhancer.PangWorkspaceApplyReport
@@ -59,7 +63,8 @@ sealed interface RimeDeploymentState {
 
     data class Deploying(
         val progress: Float,
-        val message: String
+        val message: String,
+        val taskId: String? = null
     ) : RimeDeploymentState
 
     data class Ready(
@@ -75,7 +80,8 @@ sealed interface RimeDeploymentState {
     ) : RimeDeploymentState
 
     data class Error(
-        val message: String
+        val message: String,
+        val taskId: String? = null
     ) : RimeDeploymentState
 }
 
@@ -164,12 +170,20 @@ class RimeDataManager(
     var currentPinyinTypoCorrectionEnabled: Boolean = true
         private set
 
+    @Volatile
+    var currentPinyinTypoDisabledRuleIds: List<String> = emptyList()
+        private set
+
     fun setFuzzyPinyinConfigOnly(config: FuzzyPinyinConfig) {
         currentFuzzyPinyinConfig = config
     }
 
-    fun setPinyinTypoCorrectionEnabledOnly(enabled: Boolean) {
+    fun setPinyinTypoCorrectionEnabledOnly(
+        enabled: Boolean,
+        disabledRuleIds: Collection<String> = currentPinyinTypoDisabledRuleIds
+    ) {
         currentPinyinTypoCorrectionEnabled = enabled
+        currentPinyinTypoDisabledRuleIds = com.typefree.core.ime.enhancer.PinyinTypoCorrectionCatalog.normalizeRuleIds(disabledRuleIds)
     }
 
     private fun getOrLoadOpenWordFrequencyMap(): Map<String, Int> {
@@ -696,8 +710,9 @@ class RimeDataManager(
      */
     fun importRimeSchemaZipSync(zipInputStream: InputStream): RimeDeploymentState {
         val t0 = System.currentTimeMillis()
+        val taskId = "schema:zip"
         return try {
-            _deploymentState.value = RimeDeploymentState.Deploying(0.10f, "正在解压 Rime 方案包 (.zip)…")
+            _deploymentState.value = RimeDeploymentState.Deploying(0.10f, "正在解压 Rime 方案包 (.zip)…", taskId = taskId)
             sharedDir.mkdirs()
             userDir.mkdirs()
             extractBuiltInAssetsIfNeeded(forceOverwrite = false)
@@ -770,7 +785,7 @@ class RimeDataManager(
             val metaLabel = detectedSchemaName ?: detectedSchemaId ?: "自定义 Rime 方案 ($extractedFiles 个文件)"
             File(sharedDir, CUSTOM_SCHEMA_META_FILENAME).writeText(metaLabel, Charsets.UTF_8)
 
-            _deploymentState.value = RimeDeploymentState.Deploying(0.75f, "正在重新部署 Rime 方案「$metaLabel」…")
+            _deploymentState.value = RimeDeploymentState.Deploying(0.75f, "正在重新部署 Rime 方案「$metaLabel」…", taskId = taskId)
             val targetSchema = detectedSchemaId ?: rimeBridge.activeSchemaId
             File(sharedDir, CUSTOM_SCHEMA_ID_FILENAME).writeText(targetSchema, Charsets.UTF_8)
             invalidateCompiledTableFiles()
@@ -787,7 +802,7 @@ class RimeDataManager(
             _deploymentState.value = ready
             ready
         } catch (e: Exception) {
-            val err = RimeDeploymentState.Error(e.message ?: "导入 Rime 方案包失败")
+            val err = RimeDeploymentState.Error(e.message ?: "导入 Rime 方案包失败", taskId = taskId)
             _deploymentState.value = err
             ensureBuiltInFallbackEngineOperational()
             throw e
@@ -812,12 +827,13 @@ class RimeDataManager(
         expectedSha256: String = RIME_ICE_BASE_DICT_SHA256
     ): RimeDeploymentState {
         val t0 = System.currentTimeMillis()
+        val taskId = "pack:rime_ice"
         return try {
             sharedDir.mkdirs()
             userDir.mkdirs()
             extractBuiltInAssetsIfNeeded(forceOverwrite = false)
 
-            _deploymentState.value = RimeDeploymentState.Deploying(0.40f, "正在校验雾凇拼音词库 SHA-256 签名…")
+            _deploymentState.value = RimeDeploymentState.Deploying(0.40f, "正在校验雾凇拼音词库 SHA-256 签名…", taskId = taskId)
             val targetFile = File(sharedDir, BASE_DICT_RELATIVE_PATH)
             targetFile.parentFile?.mkdirs()
             val tmpFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
@@ -864,7 +880,7 @@ class RimeDataManager(
             File(sharedDir, FULL_DICT_MARKER_FILENAME).writeText(actualSha256, Charsets.UTF_8)
             syncRimeIceDictYaml()
 
-            _deploymentState.value = RimeDeploymentState.Deploying(0.80f, "正在编译完整雾凇词库 ($entryCount 词条)…")
+            _deploymentState.value = RimeDeploymentState.Deploying(0.80f, "正在编译完整雾凇词库 ($entryCount 词条)…", taskId = taskId)
             invalidateCompiledTableFiles()
             rimeBridge.initialize(sharedDir.absolutePath, userDir.absolutePath)
             rimeBridge.deploy(rimeBridge.activeSchemaId)
@@ -883,7 +899,7 @@ class RimeDataManager(
                 "dict_deploy_err",
                 "op=full_deploy cls=${e::class.java.simpleName}"
             )
-            val err = RimeDeploymentState.Error(e.message ?: "雾凇词库校验或部署失败")
+            val err = RimeDeploymentState.Error(e.message ?: "雾凇词库校验或部署失败", taskId = taskId)
             _deploymentState.value = err
             ensureBuiltInFallbackEngineOperational()
             throw e
@@ -901,7 +917,8 @@ class RimeDataManager(
         expectedSha256: String,
         label: String,
         progressStart: Float,
-        progressEnd: Float
+        progressEnd: Float,
+        taskId: String? = null
     ): Long {
         targetFile.parentFile?.mkdirs()
         val tmpFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
@@ -949,7 +966,8 @@ class RimeDataManager(
                                     }
                                     _deploymentState.value = RimeDeploymentState.Deploying(
                                         progress = progressStart + (progressEnd - progressStart) * frac,
-                                        message = detail
+                                        message = detail,
+                                        taskId = taskId
                                     )
                                 }
                                 read = input.read(buffer)
@@ -991,6 +1009,7 @@ class RimeDataManager(
      */
     suspend fun downloadFullRimeIceDictionary(): RimeDeploymentState = withContext(Dispatchers.IO) {
         val t0 = System.currentTimeMillis()
+        val taskId = "pack:rime_ice"
         val stagedBase = File(sharedDir, "$BASE_DICT_RELATIVE_PATH.stage")
         val stagedExt = File(sharedDir, "$EXT_DICT_RELATIVE_PATH.stage")
         val stagedOthers = File(sharedDir, "$OTHERS_DICT_RELATIVE_PATH.stage")
@@ -1007,7 +1026,8 @@ class RimeDataManager(
 
             _deploymentState.value = RimeDeploymentState.Deploying(
                 progress = 0.05f,
-                message = "正在连接国内加速源下载雾凇基础词库 (1/3)…"
+                message = "正在连接国内加速源下载雾凇基础词库 (1/3)…",
+                taskId = taskId
             )
             downloadVerifiedFileSync(
                 client = client,
@@ -1016,7 +1036,8 @@ class RimeDataManager(
                 expectedSha256 = RIME_ICE_BASE_DICT_SHA256,
                 label = "雾凇基础词库 base (1/3)",
                 progressStart = 0.05f,
-                progressEnd = 0.25f
+                progressEnd = 0.25f,
+                taskId = taskId
             )
 
             downloadVerifiedFileSync(
@@ -1026,7 +1047,8 @@ class RimeDataManager(
                 expectedSha256 = RIME_ICE_EXT_DICT_SHA256,
                 label = "雾凇扩展词库 ext (2/3)",
                 progressStart = 0.25f,
-                progressEnd = 0.72f
+                progressEnd = 0.72f,
+                taskId = taskId
             )
 
             downloadVerifiedFileSync(
@@ -1036,7 +1058,8 @@ class RimeDataManager(
                 expectedSha256 = RIME_ICE_OTHERS_DICT_SHA256,
                 label = "雾凇补充词库 others (3/3)",
                 progressStart = 0.72f,
-                progressEnd = 0.76f
+                progressEnd = 0.76f,
+                taskId = taskId
             )
 
             listOf(
@@ -1060,7 +1083,8 @@ class RimeDataManager(
                 countDictEntriesInFile(File(sharedDir, OTHERS_DICT_RELATIVE_PATH))
             _deploymentState.value = RimeDeploymentState.Deploying(
                 progress = 0.82f,
-                message = "正在编译完整雾凇词库 ($entryCount 词条，请稍候)…"
+                message = "正在编译完整雾凇词库 ($entryCount 词条，请稍候)…",
+                taskId = taskId
             )
             invalidateCompiledTableFiles()
             rimeBridge.initialize(sharedDir.absolutePath, userDir.absolutePath)
@@ -1083,7 +1107,7 @@ class RimeDataManager(
                 "dict_download_err",
                 "op=full_download cls=${e::class.java.simpleName}"
             )
-            val err = RimeDeploymentState.Error("下载或校验失败: ${e.message ?: "网络异常"}")
+            val err = RimeDeploymentState.Error("下载或校验失败: ${e.message ?: "网络异常"}", taskId = taskId)
             _deploymentState.value = err
             ensureBuiltInFallbackEngineOperational()
             throw e
@@ -1096,6 +1120,7 @@ class RimeDataManager(
      */
     suspend fun downloadTencentRimeIceDictionary(): RimeDeploymentState = withContext(Dispatchers.IO) {
         val t0 = System.currentTimeMillis()
+        val taskId = "pack:tencent"
         try {
             sharedDir.mkdirs()
             userDir.mkdirs()
@@ -1114,7 +1139,8 @@ class RimeDataManager(
                 expectedSha256 = RIME_ICE_TENCENT_DICT_SHA256,
                 label = "腾讯词向量扩展库",
                 progressStart = 0.05f,
-                progressEnd = 0.72f
+                progressEnd = 0.72f,
+                taskId = taskId
             )
 
             syncRimeIceDictYaml()
@@ -1122,7 +1148,8 @@ class RimeDataManager(
 
             _deploymentState.value = RimeDeploymentState.Deploying(
                 progress = 0.80f,
-                message = "正在编译腾讯词向量大词库（约需 10–25 秒）…"
+                message = "正在编译腾讯词向量大词库（约需 10–25 秒）…",
+                taskId = taskId
             )
             invalidateCompiledTableFiles()
             rimeBridge.initialize(sharedDir.absolutePath, userDir.absolutePath)
@@ -1142,7 +1169,7 @@ class RimeDataManager(
                 "dict_download_err",
                 "op=tencent_download cls=${e::class.java.simpleName}"
             )
-            val err = RimeDeploymentState.Error("腾讯词库下载或编译失败: ${e.message ?: "网络异常"}")
+            val err = RimeDeploymentState.Error("腾讯词库下载或编译失败: ${e.message ?: "网络异常"}", taskId = taskId)
             _deploymentState.value = err
             ensureBuiltInFallbackEngineOperational()
             throw e
@@ -1153,7 +1180,7 @@ class RimeDataManager(
         val t0 = System.currentTimeMillis()
         runCatching { File(sharedDir, TENCENT_DICT_RELATIVE_PATH).delete() }
         syncRimeIceDictYaml()
-        _deploymentState.value = RimeDeploymentState.Deploying(0.65f, "正在卸载腾讯词库并重新编译…")
+        _deploymentState.value = RimeDeploymentState.Deploying(0.65f, "正在卸载腾讯词库并重新编译…", taskId = "pack:tencent")
         invalidateCompiledTableFiles()
         rimeBridge.initialize(sharedDir.absolutePath, userDir.absolutePath)
         rimeBridge.deploy(rimeBridge.activeSchemaId)
@@ -1176,6 +1203,7 @@ class RimeDataManager(
         expectedSha256: String = RIME_ICE_BIG_CHARSET_41448_SHA256
     ): RimeDeploymentState = synchronized(deployLock) {
         val t0 = System.currentTimeMillis()
+        val taskId = "pack:41448"
         val targetFile = File(sharedDir, BIG_CHARSET_41448_RELATIVE_PATH)
         val stagedFile = File(sharedDir, "$BIG_CHARSET_41448_RELATIVE_PATH.stage")
         try {
@@ -1184,7 +1212,7 @@ class RimeDataManager(
             extractBuiltInAssetsIfNeeded(forceOverwrite = false)
             stagedFile.parentFile?.mkdirs()
 
-            _deploymentState.value = RimeDeploymentState.Deploying(0.35f, "正在校验 41448 通用大字集 SHA-256 签名…")
+            _deploymentState.value = RimeDeploymentState.Deploying(0.35f, "正在校验 41448 通用大字集 SHA-256 签名…", taskId = taskId)
             val digest = MessageDigest.getInstance("SHA-256")
             var totalBytes = 0L
             inputStream.use { input ->
@@ -1225,7 +1253,7 @@ class RimeDataManager(
             syncRimeIceDictYaml()
             syncGrammarPatches(installedGrammarModelId())
 
-            _deploymentState.value = RimeDeploymentState.Deploying(0.78f, "正在重新编译雾凇字表（保留常用字优先排序）…")
+            _deploymentState.value = RimeDeploymentState.Deploying(0.78f, "正在重新编译雾凇字表（保留常用字优先排序）…", taskId = taskId)
             invalidateCompiledTableFiles()
             val targetSchema = rimeBridge.activeSchemaId.ifBlank { "rime_ice" }
             rimeBridge.initialize(sharedDir.absolutePath, userDir.absolutePath)
@@ -1246,7 +1274,7 @@ class RimeDataManager(
                 "dict_deploy_err",
                 "op=big_charset_41448_stream cls=${e::class.java.simpleName}"
             )
-            val err = RimeDeploymentState.Error("41448 通用大字集校验或部署失败: ${e.message ?: "未知错误"}")
+            val err = RimeDeploymentState.Error("41448 通用大字集校验或部署失败: ${e.message ?: "未知错误"}", taskId = taskId)
             _deploymentState.value = err
             ensureBuiltInFallbackEngineOperational()
             throw e
@@ -1261,6 +1289,7 @@ class RimeDataManager(
      */
     suspend fun downloadBigCharset41448Dictionary(): RimeDeploymentState = withContext(Dispatchers.IO) {
         val t0 = System.currentTimeMillis()
+        val taskId = "pack:41448"
         val staged41448 = File(sharedDir, "$BIG_CHARSET_41448_RELATIVE_PATH.stage")
         val live41448 = File(sharedDir, BIG_CHARSET_41448_RELATIVE_PATH)
         try {
@@ -1276,7 +1305,8 @@ class RimeDataManager(
 
             _deploymentState.value = RimeDeploymentState.Deploying(
                 progress = 0.05f,
-                message = "正在连接国内加速源下载 41448 通用大字集（约 0.4 MB）…"
+                message = "正在连接国内加速源下载 41448 通用大字集（约 0.4 MB）…",
+                taskId = taskId
             )
             downloadVerifiedFileSync(
                 client = client,
@@ -1285,7 +1315,8 @@ class RimeDataManager(
                 expectedSha256 = RIME_ICE_BIG_CHARSET_41448_SHA256,
                 label = "41448 通用大字集",
                 progressStart = 0.05f,
-                progressEnd = 0.65f
+                progressEnd = 0.65f,
+                taskId = taskId
             )
 
             live41448.parentFile?.mkdirs()
@@ -1299,7 +1330,8 @@ class RimeDataManager(
 
             _deploymentState.value = RimeDeploymentState.Deploying(
                 progress = 0.78f,
-                message = "正在重新编译雾凇字表（保留常用字优先排序）…"
+                message = "正在重新编译雾凇字表（保留常用字优先排序）…",
+                taskId = taskId
             )
             invalidateCompiledTableFiles()
             val targetSchema = rimeBridge.activeSchemaId.ifBlank { "rime_ice" }
@@ -1321,7 +1353,7 @@ class RimeDataManager(
                 "dict_download_err",
                 "op=big_charset_41448_download cls=${e::class.java.simpleName}"
             )
-            val err = RimeDeploymentState.Error("41448 通用大字集下载或编译失败: ${e.message ?: "网络异常"}")
+            val err = RimeDeploymentState.Error("41448 通用大字集下载或编译失败: ${e.message ?: "网络异常"}", taskId = taskId)
             _deploymentState.value = err
             ensureBuiltInFallbackEngineOperational()
             throw e
@@ -1338,7 +1370,7 @@ class RimeDataManager(
         runCatching { File(sharedDir, BIG_CHARSET_41448_RELATIVE_PATH).delete() }
         syncRimeIceDictYaml()
         syncGrammarPatches(installedGrammarModelId())
-        _deploymentState.value = RimeDeploymentState.Deploying(0.65f, "正在卸载 41448 通用大字集并恢复精简字表…")
+        _deploymentState.value = RimeDeploymentState.Deploying(0.65f, "正在卸载 41448 通用大字集并恢复精简字表…", taskId = "pack:41448")
         invalidateCompiledTableFiles()
         val targetSchema = rimeBridge.activeSchemaId.ifBlank { "rime_ice" }
         rimeBridge.initialize(sharedDir.absolutePath, userDir.absolutePath)
@@ -1368,6 +1400,7 @@ class RimeDataManager(
         require(cleanId.isNotEmpty() && !cleanId.contains("/") && !cleanId.contains("..")) {
             "非法语法模型名称: $modelId"
         }
+        val taskId = "gram:$cleanId"
         val t0 = System.currentTimeMillis()
         try {
             sharedDir.mkdirs()
@@ -1405,7 +1438,8 @@ class RimeDataManager(
                                 }
                                 _deploymentState.value = RimeDeploymentState.Deploying(
                                     progress = 0.05f + 0.78f * frac,
-                                    message = msg
+                                    message = msg,
+                                    taskId = taskId
                                 )
                             }
                             read = input.read(buffer)
@@ -1446,7 +1480,7 @@ class RimeDataManager(
             }
 
             syncGrammarPatches(cleanId)
-            _deploymentState.value = RimeDeploymentState.Deploying(0.88f, "正在启用八元组语法模型 ($label)…")
+            _deploymentState.value = RimeDeploymentState.Deploying(0.88f, "正在启用八元组语法模型 ($label)…", taskId = taskId)
             // Only schema yaml build cache needs rebuild; dictionaries do not need full recompilation
             clearSchemaYamlBuildCache()
             rimeBridge.initialize(sharedDir.absolutePath, userDir.absolutePath)
@@ -1466,7 +1500,7 @@ class RimeDataManager(
                 "grammar_err",
                 "op=grammar_install cls=${e::class.java.simpleName}"
             )
-            val err = RimeDeploymentState.Error("语法模型安装失败: ${e.message ?: "网络异常"}")
+            val err = RimeDeploymentState.Error("语法模型安装失败: ${e.message ?: "网络异常"}", taskId = taskId)
             _deploymentState.value = err
             ensureBuiltInFallbackEngineOperational()
             throw e
@@ -1474,6 +1508,8 @@ class RimeDataManager(
     }
 
     suspend fun downloadGrammarModel(preset: GrammarModelPreset): RimeDeploymentState = withContext(Dispatchers.IO) {
+        val cleanId = preset.id.trim().removeSuffix(".gram")
+        val taskId = "gram:$cleanId"
         try {
             val candidates = resolveDownloadMirrorChain(preset.url, preset.mirrorUrls)
             val client = OkHttpClient.Builder()
@@ -1488,7 +1524,8 @@ class RimeDataManager(
                 try {
                     _deploymentState.value = RimeDeploymentState.Deploying(
                         progress = 0.03f,
-                        message = "正在通过 $mirrorTag 下载 ${preset.displayName} (${preset.sizeLabel})…"
+                        message = "正在通过 $mirrorTag 下载 ${preset.displayName} (${preset.sizeLabel})…",
+                        taskId = taskId
                     )
                     val req = Request.Builder().url(candidateUrl).get().build()
                     val ready = client.newCall(req).execute().use { resp ->
@@ -1521,7 +1558,7 @@ class RimeDataManager(
                 "grammar_err",
                 "op=grammar_download cls=${e::class.java.simpleName}"
             )
-            val err = RimeDeploymentState.Error("语法模型下载失败: ${e.message ?: "网络异常"}")
+            val err = RimeDeploymentState.Error("语法模型下载失败: ${e.message ?: "网络异常"}", taskId = taskId)
             _deploymentState.value = err
             ensureBuiltInFallbackEngineOperational()
             throw e
@@ -1562,13 +1599,14 @@ class RimeDataManager(
 
     fun removeGrammarModelSync(): RimeDeploymentState = synchronized(deployLock) {
         val t0 = System.currentTimeMillis()
+        _deploymentState.value = RimeDeploymentState.Deploying(0.35f, "正在停用语法模型并重新加载…", taskId = "gram:remove")
         sharedDir.listFiles().orEmpty().forEach { f ->
             if (f.isFile && (f.name.endsWith(".gram") || f.name.endsWith(".gram.tmp"))) {
                 runCatching { f.delete() }
             }
         }
         syncGrammarPatches(null)
-        _deploymentState.value = RimeDeploymentState.Deploying(0.75f, "正在停用语法模型并重新加载…")
+        _deploymentState.value = RimeDeploymentState.Deploying(0.75f, "正在停用语法模型并重新加载…", taskId = "gram:remove")
         clearSchemaYamlBuildCache()
         rimeBridge.initialize(sharedDir.absolutePath, userDir.absolutePath)
         rimeBridge.deploy(rimeBridge.activeSchemaId)
@@ -1639,10 +1677,13 @@ class RimeDataManager(
     fun syncGrammarPatches(
         activeModelId: String?,
         fuzzyConfig: FuzzyPinyinConfig = currentFuzzyPinyinConfig,
-        pinyinTypoCorrectionEnabled: Boolean = currentPinyinTypoCorrectionEnabled
+        pinyinTypoCorrectionEnabled: Boolean = currentPinyinTypoCorrectionEnabled,
+        pinyinTypoDisabledRuleIds: Collection<String> = currentPinyinTypoDisabledRuleIds
     ): Boolean {
         currentFuzzyPinyinConfig = fuzzyConfig
         currentPinyinTypoCorrectionEnabled = pinyinTypoCorrectionEnabled
+        val normalizedDisabled = com.typefree.core.ime.enhancer.PinyinTypoCorrectionCatalog.normalizeRuleIds(pinyinTypoDisabledRuleIds)
+        currentPinyinTypoDisabledRuleIds = normalizedDisabled
         val targetSchemas = listOf("rime_ice", "t9") + DoublePinyinLayout.ALL_SCHEMA_IDS
         val cleanId = activeModelId?.trim()?.takeIf { it.isNotEmpty() && File(sharedDir, "$it.gram").isFile }
         val fuzzyRules = FuzzyPinyinAlgebraBuilder.buildFuzzyRules(fuzzyConfig)
@@ -1655,7 +1696,7 @@ class RimeDataManager(
                     anyMutated = true
                 }
             }
-            val needsTypoOverride = (schema == "rime_ice" && !pinyinTypoCorrectionEnabled)
+            val needsTypoOverride = (schema == "rime_ice" && (!pinyinTypoCorrectionEnabled || normalizedDisabled.isNotEmpty()))
             val customFile = File(sharedDir, "$schema.custom.yaml")
             if (cleanId == null && fuzzyRules.isEmpty() && !needsTypoOverride) {
                 if (customFile.exists() && runCatching { customFile.delete() }.getOrDefault(false)) {
@@ -1670,7 +1711,8 @@ class RimeDataManager(
                     val effectiveBaseAlgebra = if (schema == "rime_ice") {
                         FuzzyPinyinAlgebraBuilder.filterFullPinyinTypoCorrectionRules(
                             rawBaseAlgebra,
-                            typoCorrectionEnabled = pinyinTypoCorrectionEnabled
+                            typoCorrectionEnabled = pinyinTypoCorrectionEnabled,
+                            disabledRuleIds = normalizedDisabled
                         )
                     } else {
                         rawBaseAlgebra
@@ -1737,12 +1779,15 @@ class RimeDataManager(
         config: FuzzyPinyinConfig,
         activeScheme: InputScheme = InputScheme.RIME_PINYIN,
         doublePinyinLayout: DoublePinyinLayout = DoublePinyinLayout.FLYPY,
-        pinyinTypoCorrectionEnabled: Boolean = currentPinyinTypoCorrectionEnabled
+        pinyinTypoCorrectionEnabled: Boolean = currentPinyinTypoCorrectionEnabled,
+        pinyinTypoDisabledRuleIds: Collection<String> = currentPinyinTypoDisabledRuleIds
     ): RimeDeploymentState = synchronized(deployLock) {
         val t0 = System.currentTimeMillis()
         val fuzzyRulesChanged = !config.hasSameEngineRules(currentFuzzyPinyinConfig)
+        val normalizedDisabled = com.typefree.core.ime.enhancer.PinyinTypoCorrectionCatalog.normalizeRuleIds(pinyinTypoDisabledRuleIds)
         currentFuzzyPinyinConfig = config
         currentPinyinTypoCorrectionEnabled = pinyinTypoCorrectionEnabled
+        currentPinyinTypoDisabledRuleIds = normalizedDisabled
         try {
             sharedDir.mkdirs()
             userDir.mkdirs()
@@ -1750,7 +1795,7 @@ class RimeDataManager(
                 extractBuiltInAssetsIfNeeded(forceOverwrite = false)
                 ensurePrecompiledXiaoheBinariesPresent()
             }
-            syncGrammarPatches(installedGrammarModelId(), config, pinyinTypoCorrectionEnabled)
+            syncGrammarPatches(installedGrammarModelId(), config, pinyinTypoCorrectionEnabled, normalizedDisabled)
             if (fuzzyRulesChanged) {
                 invalidateBuiltInPinyinPrismsOnly()
             } else {
@@ -1789,9 +1834,10 @@ class RimeDataManager(
         config: FuzzyPinyinConfig,
         activeScheme: InputScheme = InputScheme.RIME_PINYIN,
         doublePinyinLayout: DoublePinyinLayout = DoublePinyinLayout.FLYPY,
-        pinyinTypoCorrectionEnabled: Boolean = currentPinyinTypoCorrectionEnabled
+        pinyinTypoCorrectionEnabled: Boolean = currentPinyinTypoCorrectionEnabled,
+        pinyinTypoDisabledRuleIds: Collection<String> = currentPinyinTypoDisabledRuleIds
     ): RimeDeploymentState = withContext(Dispatchers.IO) {
-        applyFuzzyPinyinConfigSync(config, activeScheme, doublePinyinLayout, pinyinTypoCorrectionEnabled)
+        applyFuzzyPinyinConfigSync(config, activeScheme, doublePinyinLayout, pinyinTypoCorrectionEnabled, pinyinTypoDisabledRuleIds)
     }
 
     private fun invalidateRimeIcePrismOnly() {
@@ -1946,10 +1992,13 @@ class RimeDataManager(
      * Dual-track `.zip` schema package import (5.1 Plain `.dict.yaml` Staging Compile +
      * 5.2 Precompiled `build/<schema>.table.bin` Passthrough with 702-slot JNI dynamic probing).
      */
-    fun importEnhancedSchemaPackageSync(zipInputStream: InputStream): SchemaImportResult {
+    fun importEnhancedSchemaPackageSync(
+        zipInputStream: InputStream,
+        taskId: String? = null
+    ): SchemaImportResult {
         val t0 = System.currentTimeMillis()
         return try {
-            _deploymentState.value = RimeDeploymentState.Deploying(0.50f, "正在导入并校验方案包…")
+            _deploymentState.value = RimeDeploymentState.Deploying(0.50f, "正在导入并校验方案包…", taskId = taskId)
             sharedDir.mkdirs()
             userDir.mkdirs()
             extractBuiltInAssetsIfNeeded(forceOverwrite = false)
@@ -2076,22 +2125,34 @@ class RimeDataManager(
             } else {
                 e.message ?: "导入方案包失败"
             }
-            _deploymentState.value = RimeDeploymentState.Error(friendlyMsg)
+            _deploymentState.value = RimeDeploymentState.Error(friendlyMsg, taskId = taskId)
             ensureBuiltInFallbackEngineOperational()
             if (e is Exception) throw e else throw IllegalStateException(friendlyMsg, e)
         }
     }
 
-    suspend fun importEnhancedSchemaPackage(zipInputStream: InputStream): SchemaImportResult {
+    suspend fun importEnhancedSchemaPackage(
+        zipInputStream: InputStream,
+        taskId: String? = null
+    ): SchemaImportResult {
         return withContext(Dispatchers.IO) {
-            importEnhancedSchemaPackageSync(zipInputStream)
+            importEnhancedSchemaPackageSync(zipInputStream, taskId = taskId)
         }
     }
 
     suspend fun installPresetSchema(context: Context, assetPath: String): SchemaImportResult {
+        val fallbackId = File(assetPath).nameWithoutExtension.ifBlank { "preset" }
+        return installPresetSchemaFromAsset(context, assetPath, taskId = "schema:$fallbackId")
+    }
+
+    private suspend fun installPresetSchemaFromAsset(
+        context: Context,
+        assetPath: String,
+        taskId: String
+    ): SchemaImportResult {
         return withContext(Dispatchers.IO) {
             context.assets.open(assetPath).use { stream ->
-                importEnhancedSchemaPackageSync(stream)
+                importEnhancedSchemaPackageSync(stream, taskId = taskId)
             }
         }
     }
@@ -2100,15 +2161,19 @@ class RimeDataManager(
         context: Context,
         preset: PresetSchemaCatalog.PresetSchemaInfo
     ): SchemaImportResult {
+        val taskId = "schema:${preset.id.trim().ifBlank { "preset" }}"
         if (preset.assetPath.isNotBlank()) {
-            return installPresetSchema(context, preset.assetPath)
+            return installPresetSchemaFromAsset(context, preset.assetPath, taskId = taskId)
         }
         throw IllegalArgumentException("方案 ${preset.id} 缺少本地预设包路径")
     }
 
     fun getShadowDictManager(schemaId: String = activeSchemaProfile.schemaId): ShadowDictManager {
         val targetId = schemaId.ifBlank { activeSchemaProfile.schemaId }.ifBlank { "flypy" }
-        return ShadowDictManager(sharedDir, targetId)
+        return ShadowDictManager(
+            schemaDir = sharedDir,
+            schemaId = targetId
+        )
     }
 
     fun getContextTriggerManager(schemaId: String = activeSchemaProfile.schemaId): ContextTriggerDictManager {
@@ -2137,6 +2202,9 @@ class RimeDataManager(
             saveQuickSymbolsTrie(updatedTrie, targetId)
         }
         if (report.ok) {
+            if (appContext != null) {
+                runCatching { com.typefree.ime.TypeFreeApp.instance.userDirectCommandRegistry.loadFromDisk() }
+            }
             _metadataVersion.value++
         }
         return report
@@ -2148,9 +2216,64 @@ class RimeDataManager(
         _metadataVersion.value++
     }
 
+    /**
+     * Parses a Duoduo/Pang `$cmd(...)` or `$ddcmd(...)` phrase input and saves it into
+     * `sharedDir/direct_commands.yaml` scoped to `schemaId`.
+     * Returns `null` if `rawWord` is a regular phrase (not a `$cmd`/`$ddcmd` expression).
+     */
+    fun tryUpsertDirectCommandFromPhraseInput(
+        rawWord: String,
+        rawCode: String,
+        schemaId: String = activeSchemaProfile.schemaId
+    ): DdcmdParseResult? {
+        val targetId = schemaId.ifBlank { activeSchemaProfile.schemaId }.ifBlank { "flypy" }
+        val parsed = DdcmdCompatibilityParser.tryParseCmdPhraseInput(
+            rawWord = rawWord,
+            rawCode = rawCode,
+            defaultScope = CommandScope.SCHEMA_BOUND,
+            boundSchemaId = targetId
+        ) ?: return null
+        if (parsed is DdcmdParseResult.Accepted) {
+            if (!AndroidDirectCommandPolicy.isMobileExecutable(parsed.command)) {
+                return DdcmdParseResult.Rejected(
+                    rawLine = rawWord,
+                    code = parsed.command.code,
+                    label = parsed.command.label,
+                    reason = "该直通命令仅支持桌面端（macOS / Windows），手机端仅支持文本模板、网页直达、输入开关与安全编辑动作"
+                )
+            }
+            val registry = UserDirectCommandRegistry(sharedDir)
+            val saved = registry.upsert(parsed.command, persist = true)
+            if (!saved) {
+                return DdcmdParseResult.Rejected(
+                    rawLine = rawWord,
+                    code = parsed.command.code,
+                    label = parsed.command.label,
+                    reason = "直通命令校验未通过，未能保存"
+                )
+            }
+            if (appContext != null) {
+                runCatching { com.typefree.ime.TypeFreeApp.instance.userDirectCommandRegistry.loadFromDisk() }
+            }
+            _metadataVersion.value++
+        }
+        return parsed
+    }
+
     fun getUserPhraseEditor(schemaId: String = activeSchemaProfile.schemaId): CustomUserPhraseFileEditor {
         val targetId = schemaId.ifBlank { activeSchemaProfile.schemaId }.ifBlank { "flypy" }
-        return CustomUserPhraseFileEditor(sharedDir, targetId)
+        return CustomUserPhraseFileEditor(
+            schemaDir = sharedDir,
+            schemaId = targetId
+        )
+    }
+
+    fun getCodetableAutoEncoder(schemaId: String = activeSchemaProfile.schemaId): CodetableAutoEncoder {
+        val targetId = schemaId.ifBlank { activeSchemaProfile.schemaId }.ifBlank { "flypy" }
+        return CodetableAutoEncoder(
+            userDictFile = File(sharedDir, "${targetId}_user.txt"),
+            schemaId = targetId
+        )
     }
 
     fun getSubDictToggleManager(): SubDictToggleManager {

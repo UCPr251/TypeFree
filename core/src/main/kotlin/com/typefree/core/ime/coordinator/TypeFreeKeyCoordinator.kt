@@ -427,6 +427,9 @@ class TypeFreeKeyCoordinator(
         if (codePrefix.isEmpty()) return false
         if (codePrefix in extraUserWordPrefixes) return true
         if (contextTriggerManager?.hasRulesWithCodePrefix(codePrefix) == true) return true
+        if (directCommandEngine.hasUserAlphaDirectPrefix(codePrefix, enabled = profile.directCommandsEnabled)) {
+            return true
+        }
         for (pinnedCode in shadowRuleState.pinnedByCode.keys) {
             if (pinnedCode.startsWith(codePrefix)) return true
         }
@@ -1181,7 +1184,10 @@ class TypeFreeKeyCoordinator(
 
     fun onSpace(nowMillis: Long = SystemClockProvider.nowMs()): CoordinatorKeyOutcome {
         if (overlayController.isActive) {
-            return handleOverlayStep(overlayController.onSpace(lastCommittedPreview), nowMillis)
+            return handleOverlayStep(
+                overlayController.onSpace(lastCommittedPreview, asciiPunct = rimePort.getOption("ascii_punct")),
+                nowMillis
+            )
         }
         if (isSlashSnippetMode) {
             if (slashBuffer.isEmpty()) {
@@ -1457,6 +1463,19 @@ class TypeFreeKeyCoordinator(
             clearAsciiIdentifierState()
             return CoordinatorKeyOutcome.PassThrough
         }
+        if (isSlashSnippetMode) {
+            if (keysym == XK_DELETE) {
+                if (slashBuffer == "rq") {
+                    orqDateOffsetDays = 0
+                }
+                if (slashBuffer.isNotEmpty()) {
+                    slashBuffer = slashBuffer.dropLast(1)
+                } else {
+                    reset()
+                }
+            }
+            return CoordinatorKeyOutcome.Consumed(snapshotUi(nowMillis))
+        }
         if (canDelegateRimePreeditEdit()) {
             val frame = rimePort.sendEditKey(keysym, mask)
             rawBuffer = frame.rawInput
@@ -1604,7 +1623,11 @@ class TypeFreeKeyCoordinator(
     fun selectCandidate(index: Int, nowMillis: Long = SystemClockProvider.nowMs()): CoordinatorKeyOutcome {
         if (overlayController.isActive) {
             return handleOverlayStep(
-                overlayController.onSelectCandidate(index, lastCommittedPreview),
+                overlayController.onSelectCandidate(
+                    index,
+                    lastCommittedPreview,
+                    asciiPunct = rimePort.getOption("ascii_punct")
+                ),
                 nowMillis
             )
         }
@@ -1753,7 +1776,10 @@ class TypeFreeKeyCoordinator(
                 rawCode = overlayController.preeditWithGuide,
                 preedit = overlayController.preeditWithGuide,
                 badge = CoordinatorModeBadge.OVERLAY_SYMBOL,
-                candidates = overlayController.currentCandidates(lastCommittedPreview)
+                candidates = overlayController.currentCandidates(
+                    lastCommittedPreview,
+                    asciiPunct = rimePort.getOption("ascii_punct")
+                )
             )
         }
         if (isSlashSnippetMode) {

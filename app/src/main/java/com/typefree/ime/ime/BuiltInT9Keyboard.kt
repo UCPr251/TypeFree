@@ -227,7 +227,7 @@ internal fun T93dRailKeycapItem(
 
     Box(
         modifier = modifier
-            .padding(T9_CELL_PAD)
+            .padding(horizontal = T9_CELL_PAD, vertical = LocalKeyboardMetrics.current.keyRowVerticalPad)
             .graphicsLayer {
                 val s = if (pressed) 0.965f else 1f
                 scaleX = s
@@ -550,6 +550,21 @@ fun BuiltInT9Keyboard(
                         isMoreSymbols = false
                         isNumberHorizontalSymbols = true
                         activeLayer = T9KeyboardLayer.SYMBOL
+                    },
+                    onOpenEmojiPanel = {
+                        isNumberHorizontalSymbols = false
+                        activeLayer = T9KeyboardLayer.MAIN
+                        onOpenExpressionPanel?.invoke(ExpressionTab.EMOJI)
+                    },
+                    onOpenSymbolPanel = {
+                        isNumberHorizontalSymbols = false
+                        activeLayer = T9KeyboardLayer.MAIN
+                        if (onOpenExpressionPanel != null) {
+                            onOpenExpressionPanel(ExpressionTab.SYMBOL)
+                        } else {
+                            isMoreSymbols = false
+                            activeLayer = T9KeyboardLayer.SYMBOL
+                        }
                     }
                 )
             }
@@ -1406,7 +1421,7 @@ private fun T9DigitCharKey(
                     }
                 }
             }
-            .padding(T9_CELL_PAD)
+            .padding(horizontal = T9_CELL_PAD, vertical = LocalKeyboardMetrics.current.keyRowVerticalPad)
     ) {
         Box(
             modifier = Modifier
@@ -1437,7 +1452,7 @@ private fun T9DigitCharKey(
                 )
             }
 
-            // Center main letters / delimiter label
+            // Center main letters / delimiter label (4-letter keys PQRS/WXYZ gently damped so 125% keyFontScale never clips keycap edges)
             val baseMainSp = when {
                 spec.isDelimiterKey -> 15.8f
                 primaryText.length >= 4 && metrics.keyFontScale > 1.05f -> 16.8f
@@ -1446,7 +1461,7 @@ private fun T9DigitCharKey(
             Text(
                 text = primaryText,
                 fontSize = (baseMainSp * metrics.keyFontScale).sp,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = if (spec.isDelimiterKey && isComposing) FontWeight.Medium else FontWeight.Normal,
                 color = if (spec.isDelimiterKey && isComposing) palette.primaryMicSolid else palette.keyTextPrimary,
                 maxLines = 1,
                 softWrap = false,
@@ -1695,7 +1710,7 @@ private fun T9SpaceKey(
                     }
                 }
             }
-            .padding(T9_CELL_PAD)
+            .padding(horizontal = T9_CELL_PAD, vertical = LocalKeyboardMetrics.current.keyRowVerticalPad)
     ) {
         val activeSpaceVoice = isVoiceHolding && isInPlaceVoiceActive
         val faceBg = when {
@@ -1844,7 +1859,7 @@ private fun T9BackspaceKey(
                     }
                 }
             }
-            .padding(T9_CELL_PAD)
+            .padding(horizontal = T9_CELL_PAD, vertical = LocalKeyboardMetrics.current.keyRowVerticalPad)
     ) {
         Box(
             modifier = Modifier
@@ -1959,7 +1974,7 @@ private fun T9SymbolEmojiKey(
                     }
                 }
             }
-            .padding(T9_CELL_PAD)
+            .padding(horizontal = T9_CELL_PAD, vertical = LocalKeyboardMetrics.current.keyRowVerticalPad)
     ) {
         Box(
             modifier = Modifier
@@ -2026,7 +2041,7 @@ private fun T9ActionKey(
     }
     Box(
         modifier = modifier
-            .padding(T9_CELL_PAD)
+            .padding(horizontal = T9_CELL_PAD, vertical = LocalKeyboardMetrics.current.keyRowVerticalPad)
             .clip(RoundedCornerShape(T9_KEY_CORNER))
             .background(palette.keyShadow)
             .padding(bottom = T9_KEY_RIM)

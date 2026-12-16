@@ -272,7 +272,7 @@ object ExpressionCatalog {
     }
 
     fun emojiCategoryLabel(category: EmojiCategory, lang: AppLang): String = when (category) {
-        EmojiCategory.RECENT -> AppStrings.pick(lang, "最近", "Recent", "最近")
+        EmojiCategory.RECENT -> AppStrings.pick(lang, "常用", "Frequent", "常用")
         EmojiCategory.SMILEYS -> AppStrings.pick(lang, "表情", "Smileys", "表情")
         EmojiCategory.GESTURES -> AppStrings.pick(lang, "人物与手势", "People & Body", "人物與手勢")
         EmojiCategory.HEARTS_SYMBOLS -> AppStrings.pick(lang, "心形", "Hearts", "心形")
@@ -301,7 +301,7 @@ object ExpressionCatalog {
         SymbolCategory.NUMBERED -> AppStrings.pick(lang, "序号", "Num", "序號")
         SymbolCategory.ARROWS_SHAPES -> AppStrings.pick(lang, "箭头", "Arrow", "箭頭")
         SymbolCategory.CURRENCY_SPECIAL -> AppStrings.pick(lang, "特殊", "Misc", "特殊")
-        SymbolCategory.GREEK -> AppStrings.pick(lang, "希腊字母", "Greek", "希臘字母")
+        SymbolCategory.GREEK -> AppStrings.pick(lang, "希腊", "Greek", "希臘")
         SymbolCategory.UNITS -> AppStrings.pick(lang, "单位", "Units", "單位")
     }
 

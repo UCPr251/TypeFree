@@ -105,11 +105,22 @@ class CommonPhrasesRedesignAndOnboardingTest {
 
         // 3. Single-line search bar in top position with compact TrayImport / TrayExport buttons
         assertFalse("Old overflowing search placeholder must be removed", phrasesSrc.contains("搜索常用语正文、备注、/快捷码或语音口令…"))
-        assertTrue(phrasesSrc.contains("搜索常用语、备注或 /编码…"))
+        assertTrue(phrasesSrc.contains("搜索常用语或 /编码"))
         assertTrue(phrasesSrc.contains("TypeFreeIcons.TrayImport"))
         assertTrue(phrasesSrc.contains("TypeFreeIcons.TrayExport"))
         assertTrue(phrasesSrc.contains("singleLine = true"))
         assertTrue(phrasesSrc.contains("overflow = TextOverflow.Ellipsis"))
+
+        // 3b. Unified grouped tools card + full-width bottom sheet direct command editor
+        val directSectionSrc = File(
+            root,
+            "app/src/main/java/com/typefree/ime/ui/screens/AndroidDirectCommandsSection.kt"
+        ).readText()
+        assertTrue(phrasesSrc.contains("embeddedInGroupCard = true"))
+        assertTrue(directSectionSrc.contains("ModalBottomSheet("))
+        assertTrue(directSectionSrc.contains("SpringSegmentedControl("))
+        assertTrue(directSectionSrc.contains("AlignedSelectionGrid("))
+        assertFalse("Long truncating direct command subtitle must be shortened", directSectionSrc.contains("仅执行手机安全子集"))
 
         // 4. Smart collapsible starter preset banner with full-bleed LazyRow contentPadding
         assertTrue(phrasesSrc.contains("CommonPhrasesUiHelper.shouldExpandStarterPacksByDefault"))

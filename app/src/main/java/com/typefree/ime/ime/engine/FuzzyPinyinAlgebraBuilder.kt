@@ -175,17 +175,21 @@ object FuzzyPinyinAlgebraBuilder {
         (FULL_PINYIN_SAFE_EXTRA_TYPO_RULES + FULL_PINYIN_CLASSIC_TYPO_RULES).toSet()
 
     /**
-     * Filters full-Pinyin (`rime_ice`) syllable typo-correction rules out of [baseAlgebra] when
-     * [typoCorrectionEnabled] is `false`, keeping canonical `erase`, `abbrev`, and `v⇄u` intact.
+     * Applies [typoCorrectionEnabled] + optional [disabledRuleIds] onto full-Pinyin (`rime_ice`)
+     * [baseAlgebra], preserving canonical `erase`, `abbrev`, and `v⇄u` rules intact.
      */
     fun filterFullPinyinTypoCorrectionRules(
         baseAlgebra: List<String>,
-        typoCorrectionEnabled: Boolean
+        typoCorrectionEnabled: Boolean,
+        disabledRuleIds: Collection<String> = emptyList()
     ): List<String> {
-        if (typoCorrectionEnabled || baseAlgebra.isEmpty()) return baseAlgebra
-        return baseAlgebra.filter { rule ->
-            rule.trim().trim('"', '\'') !in FULL_PINYIN_TYPO_CORRECTION_RULES
-        }
+        if (baseAlgebra.isEmpty()) return baseAlgebra
+        if (typoCorrectionEnabled && disabledRuleIds.isEmpty()) return baseAlgebra
+        return com.typefree.core.ime.enhancer.PinyinTypoCorrectionCatalog.applyToFullPinyinBaseAlgebra(
+            baseAlgebra = baseAlgebra,
+            enabled = typoCorrectionEnabled,
+            disabledIds = disabledRuleIds
+        )
     }
 
     /**

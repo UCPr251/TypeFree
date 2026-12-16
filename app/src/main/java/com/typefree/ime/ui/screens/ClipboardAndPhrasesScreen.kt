@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -36,6 +37,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -53,6 +56,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -64,8 +68,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -88,6 +90,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -97,6 +100,10 @@ import com.typefree.core.ime.enhancer.ContextTriggerDictManager
 import com.typefree.core.ime.enhancer.PhraseBatchCodec
 import com.typefree.core.ime.enhancer.StarterPresetCatalog
 import com.typefree.core.ime.enhancer.StarterPresetPack
+import com.typefree.core.ime.enhancer.UserDirectCommand
+import com.typefree.ime.TypeFreeApp
+import com.typefree.ime.ime.engine.AndroidDirectCommandImporter
+import com.typefree.ime.ime.engine.AndroidDirectCommandPolicy
 import com.typefree.ime.data.AppRepository
 import com.typefree.ime.data.ClipboardBottomSymbols
 import com.typefree.ime.data.ClipboardEntry
@@ -112,10 +119,18 @@ import com.typefree.ime.ime.clipboard.ClipboardSmartExtractor
 import com.typefree.ime.ime.clipboard.SmartClipKind
 import com.typefree.ime.ime.engine.T9PinyinHelper
 import com.typefree.ime.ui.AppDestinations
+import com.typefree.ime.ui.components.AlignedOptionTile
+import com.typefree.ime.ui.components.AlignedSelectionGrid
 import com.typefree.ime.ui.components.ContinuousRoundedCornerShape
+import com.typefree.ime.ui.components.MochiGroupedCard
 import com.typefree.ime.ui.components.SmoothDisclosure
 import com.typefree.ime.ui.components.SpringSegmentedControl
 import com.typefree.ime.ui.components.TypeFreeIcons
+import com.typefree.ime.ui.components.TypeFreeSwitch
+import com.typefree.ime.ui.search.LocalSettingsSearchController
+import com.typefree.ime.ui.search.SettingAnchorId
+import com.typefree.ime.ui.search.SettingsExpandSectionIds
+import com.typefree.ime.ui.search.settingSearchAnchor
 import com.typefree.ime.ui.theme.TypeFreeAmber
 import com.typefree.ime.ui.theme.TypeFreeEmerald
 import com.typefree.ime.ui.theme.TypeFreeRose
@@ -219,8 +234,22 @@ fun ClipboardAndPhrasesScreen(
     }
     val starterPacks = remember { StarterPresetCatalog.allPacks(includeDesktopOnly = false) }
 
-    var activeSubTab by rememberSaveable { mutableIntStateOf(0) } // 0: 常用语, 1: 剪贴板历史, 2: 规则与清理
+    val searchController = LocalSettingsSearchController.current
+    var activeSubTab by rememberSaveable { mutableIntStateOf(0) } // 0: 常用语, 1: 剪贴板, 2: 规则与清理
+    LaunchedEffect(searchController?.expandRequestToken) {
+        when {
+            searchController?.isExpandRequestActive(SettingsExpandSectionIds.CLIPBOARD_TAB_PHRASES) == true -> {
+                activeSubTab = 0
+            }
+            searchController?.isExpandRequestActive(SettingsExpandSectionIds.CLIPBOARD_TAB_RULES) == true -> {
+                activeSubTab = 2
+            }
+        }
+    }
     var phraseQuery by rememberSaveable { mutableStateOf("") }
+    var phraseFilter by rememberSaveable { mutableIntStateOf(0) } // 0: 全部, 1: /快捷码, 2: 语音口令, 3: 已停用
+    var phraseBatchMode by remember { mutableStateOf(false) }
+    var selectedPhraseIds by remember { mutableStateOf(setOf<String>()) }
     var clipQuery by rememberSaveable { mutableStateOf("") }
     var clipCategory by rememberSaveable { mutableStateOf(ClipHistoryCategoryFilter.ALL) }
 
@@ -229,6 +258,20 @@ fun ClipboardAndPhrasesScreen(
     var showBatchImportDialog by remember { mutableStateOf(false) }
     var batchImportDraft by rememberSaveable { mutableStateOf("") }
     var showExportDialog by remember { mutableStateOf(false) }
+    val directCommandRegistry = remember {
+        runCatching { TypeFreeApp.instance.userDirectCommandRegistry }.getOrNull()
+    }
+    var directCommandsVersion by remember { mutableIntStateOf(0) }
+    val allDirectCommands = remember(directCommandRegistry, directCommandsVersion) {
+        directCommandRegistry?.allCommands().orEmpty()
+    }
+    var directCommandsExpanded by rememberSaveable {
+        mutableStateOf(allDirectCommands.any { AndroidDirectCommandPolicy.isMobileExecutable(it) })
+    }
+    var showDirectCommandEditor by remember { mutableStateOf(false) }
+    var editingDirectCommand by remember { mutableStateOf<UserDirectCommand?>(null) }
+    var showDirectCommandImportDialog by remember { mutableStateOf(false) }
+    var directCommandImportDraft by rememberSaveable { mutableStateOf("") }
     val coroutineScope = rememberCoroutineScope()
 
     val importFileLauncher = rememberLauncherForActivityResult(
@@ -255,15 +298,10 @@ fun ClipboardAndPhrasesScreen(
             loaded.fold(
                 onSuccess = { text ->
                     batchImportDraft = text
-                    val parsed = PhraseBatchCodec.parseBatchText(text)
+                    val preview = AndroidDirectCommandImporter.previewMixedBatch(text)
                     Toast.makeText(
                         context,
-                        AppStrings.pick(
-                            appLang,
-                            "已读取文件，识别到 ${parsed.items.size} 条常用语",
-                            "Loaded file: ${parsed.items.size} phrase(s) detected",
-                            "已讀取檔案，識別到 ${parsed.items.size} 條常用語"
-                        ),
+                        preview.formatPreview(appLang),
                         Toast.LENGTH_SHORT
                     ).show()
                 },
@@ -344,16 +382,36 @@ fun ClipboardAndPhrasesScreen(
         }
     }
 
+    LaunchedEffect(phrases) {
+        if (phrases.isEmpty()) {
+            phraseBatchMode = false
+            selectedPhraseIds = emptySet()
+        } else if (selectedPhraseIds.isNotEmpty()) {
+            val validIds = phrases.map { it.id }.toSet()
+            val pruned = selectedPhraseIds.intersect(validIds)
+            if (pruned.size != selectedPhraseIds.size) {
+                selectedPhraseIds = pruned
+            }
+        }
+    }
+
     val savedPhraseSet = remember(phrases) {
         phrases.map { it.content.trim() }.filter { it.isNotEmpty() }.toSet()
     }
 
-    val filteredPhrases = remember(phrases, phraseQuery) {
+    val filteredPhrases = remember(phrases, phraseQuery, phraseFilter) {
         val q = phraseQuery.trim()
-        if (q.isEmpty()) {
-            phrases
-        } else {
-            phrases.filter { p ->
+        phrases.filter { p ->
+            val matchesFilter = when (phraseFilter) {
+                1 -> SnippetMatcher.normalizeFlypyCode(p.flypyCode).isNotEmpty()
+                2 -> SnippetMatcher.parseTriggerList(p.voiceTriggers).isNotEmpty()
+                3 -> !p.enabled
+                else -> true
+            }
+            if (!matchesFilter) return@filter false
+            if (q.isEmpty()) {
+                true
+            } else {
                 p.content.contains(q, ignoreCase = true) ||
                     p.title.contains(q, ignoreCase = true) ||
                     p.flypyCode.contains(q, ignoreCase = true) ||
@@ -398,16 +456,16 @@ fun ClipboardAndPhrasesScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Top Header Bar
+        // Top Header Bar (seamless edge-to-edge background matching status bar)
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            color = MaterialTheme.colorScheme.surface,
-            shadowElevation = 1.dp
+            color = MaterialTheme.colorScheme.background,
+            shadowElevation = 0.dp
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 10.dp)
+                    .padding(bottom = 8.dp)
             ) {
                 Row(
                     modifier = Modifier
@@ -472,7 +530,7 @@ fun ClipboardAndPhrasesScreen(
                 // 3-Segment Tab Bar
                 val tabs = listOf(
                     tr("常用语 (${phrases.size})", "Phrases (${phrases.size})", "常用語 (${phrases.size})"),
-                    tr("历史 (${clipboardItems.size})", "History (${clipboardItems.size})", "歷史 (${clipboardItems.size})"),
+                    tr("剪贴板 (${clipboardItems.size})", "Clipboard (${clipboardItems.size})", "剪貼簿 (${clipboardItems.size})"),
                     tr("规则与清理", "Rules", "規則與清理")
                 )
                 SpringSegmentedControl(
@@ -480,6 +538,10 @@ fun ClipboardAndPhrasesScreen(
                     selectedIndex = activeSubTab,
                     onSelect = { idx ->
                         activeSubTab = idx
+                        if (idx != 0) {
+                            phraseBatchMode = false
+                            selectedPhraseIds = emptySet()
+                        }
                         if (idx != 1) {
                             batchSelectMode = false
                             selectedClipIds = emptySet()
@@ -497,10 +559,104 @@ fun ClipboardAndPhrasesScreen(
                 phrases = filteredPhrases,
                 allPhrases = settings.snippets,
                 starterPacks = starterPacks,
+                directCommands = allDirectCommands,
+                directCommandsExpanded = directCommandsExpanded,
+                onToggleDirectCommandsExpanded = { directCommandsExpanded = !directCommandsExpanded },
+                onCreateDirectCommand = {
+                    editingDirectCommand = null
+                    showDirectCommandEditor = true
+                },
+                onOpenDirectCommandImport = {
+                    showDirectCommandImportDialog = true
+                },
+                onEditDirectCommand = { cmd ->
+                    editingDirectCommand = cmd
+                    showDirectCommandEditor = true
+                },
+                onToggleDirectCommandEnabled = { cmd, enabled ->
+                    directCommandRegistry?.let { reg ->
+                        reg.upsert(cmd.copy(enabled = enabled), persist = true)
+                        directCommandsVersion++
+                    }
+                },
+                onDeleteDirectCommand = { cmd ->
+                    directCommandRegistry?.let { reg ->
+                        reg.removeById(cmd.id, persist = true)
+                        directCommandsVersion++
+                        Toast.makeText(
+                            context,
+                            AppStrings.pick(appLang, "已删除直通车「${cmd.label.ifBlank { cmd.code }}」", "Deleted direct command", "已刪除直通車"),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                },
                 totalCount = phrases.size,
-                canReorder = phraseQuery.isBlank() && phrases.size > 1,
+                canReorder = phraseQuery.isBlank() && phraseFilter == 0 && !phraseBatchMode && phrases.size > 1,
                 searchQuery = phraseQuery,
                 onSearchChange = { phraseQuery = it },
+                phraseFilter = phraseFilter,
+                onPhraseFilterChange = { phraseFilter = it },
+                phraseBatchMode = phraseBatchMode,
+                selectedPhraseIds = selectedPhraseIds,
+                onToggleBatchMode = {
+                    phraseBatchMode = !phraseBatchMode
+                    selectedPhraseIds = emptySet()
+                },
+                onToggleSelectPhrase = { id ->
+                    selectedPhraseIds = if (id in selectedPhraseIds) {
+                        selectedPhraseIds - id
+                    } else {
+                        selectedPhraseIds + id
+                    }
+                },
+                onSelectAllVisiblePhrases = {
+                    val visibleIds = filteredPhrases.map { it.id }.toSet()
+                    selectedPhraseIds = if (visibleIds.isNotEmpty() && visibleIds.all { it in selectedPhraseIds }) {
+                        selectedPhraseIds - visibleIds
+                    } else {
+                        selectedPhraseIds + visibleIds
+                    }
+                },
+                onBatchSetEnabled = { enabled ->
+                    val ids = selectedPhraseIds
+                    if (ids.isNotEmpty()) {
+                        repository.updateSettings { curr ->
+                            curr.copy(
+                                snippets = curr.snippets.map { snippet ->
+                                    if (snippet.id in ids) snippet.copy(enabled = enabled) else snippet
+                                }
+                            )
+                        }
+                        val count = ids.size
+                        selectedPhraseIds = emptySet()
+                        phraseBatchMode = false
+                        Toast.makeText(
+                            context,
+                            if (enabled) {
+                                AppStrings.pick(appLang, "✓ 已启用 $count 条常用语", "✓ Enabled $count phrase(s)", "✓ 已啟用 $count 條常用語")
+                            } else {
+                                AppStrings.pick(appLang, "已停用 $count 条常用语", "Disabled $count phrase(s)", "已停用 $count 條常用語")
+                            },
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                },
+                onBatchDeletePhrases = {
+                    val ids = selectedPhraseIds
+                    if (ids.isNotEmpty()) {
+                        repository.updateSettings { curr ->
+                            curr.copy(snippets = curr.snippets.filterNot { it.id in ids })
+                        }
+                        val count = ids.size
+                        selectedPhraseIds = emptySet()
+                        phraseBatchMode = false
+                        Toast.makeText(
+                            context,
+                            AppStrings.pick(appLang, "已删除 $count 条常用语", "Deleted $count phrase(s)", "已刪除 $count 條常用語"),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                },
                 onCreateNew = {
                     editingPhrase = null
                     showPhraseEditor = true
@@ -627,7 +783,7 @@ fun ClipboardAndPhrasesScreen(
                     }
                     Toast.makeText(
                         context,
-                        AppStrings.pick(appLang, "已清空临时剪贴板历史（常用语不受影响）", "Cleared clipboard history", "已清空臨時剪貼簿歷史"),
+                        AppStrings.pick(appLang, "已清空临时剪贴板记录（常用语不受影响）", "Cleared clipboard records", "已清空臨時剪貼簿紀錄"),
                         Toast.LENGTH_SHORT
                     ).show()
                 },
@@ -704,38 +860,135 @@ fun ClipboardAndPhrasesScreen(
             },
             onDismiss = { showBatchImportDialog = false },
             onConfirmImport = { raw ->
-                var importRes = SnippetMatcher.batchImportPhrases(emptyList(), "")
-                repository.updateSettings { curr ->
-                    importRes = SnippetMatcher.batchImportPhrases(curr.snippets, raw)
-                    if (importRes.addedCount > 0) curr.copy(snippets = importRes.snippets) else curr
-                }
-                showBatchImportDialog = false
-                batchImportDraft = ""
-                val msg = if (importRes.addedCount > 0) {
-                    if (importRes.skippedCount > 0) {
-                        AppStrings.pick(
-                            appLang,
-                            "✓ 已批量导入 ${importRes.addedCount} 条常用语，跳过 ${importRes.skippedCount} 条重复或无效项",
-                            "✓ Imported ${importRes.addedCount} phrase(s), skipped ${importRes.skippedCount}",
-                            "✓ 已批次匯入 ${importRes.addedCount} 條常用語，略過 ${importRes.skippedCount} 條重複或無效項"
+                val reg = directCommandRegistry
+                val msg = if (reg != null && AndroidDirectCommandImporter.containsDirectCommandLine(raw)) {
+                    var mixedReport: com.typefree.ime.ime.engine.MixedPhraseAndDirectImportReport? = null
+                    repository.updateSettings { curr ->
+                        val report = AndroidDirectCommandImporter.importMixedBatch(
+                            existingSnippets = curr.snippets,
+                            registry = reg,
+                            rawText = raw
                         )
+                        mixedReport = report
+                        if (report.snippetResult.addedCount > 0) {
+                            curr.copy(snippets = report.snippetResult.snippets)
+                        } else {
+                            curr
+                        }
+                    }
+                    val finalReport = mixedReport
+                    if (finalReport != null && finalReport.directResult.importedCount > 0) {
+                        directCommandsVersion++
+                        directCommandsExpanded = true
+                    }
+                    finalReport?.formatSummary(appLang)
+                        ?: AppStrings.pick(appLang, "导入完成", "Import complete", "匯入完成")
+                } else {
+                    var importRes = SnippetMatcher.batchImportPhrases(emptyList(), "")
+                    repository.updateSettings { curr ->
+                        importRes = SnippetMatcher.batchImportPhrases(curr.snippets, raw)
+                        if (importRes.addedCount > 0) curr.copy(snippets = importRes.snippets) else curr
+                    }
+                    if (importRes.addedCount > 0) {
+                        if (importRes.skippedCount > 0) {
+                            AppStrings.pick(
+                                appLang,
+                                "✓ 已批量导入 ${importRes.addedCount} 条常用语，跳过 ${importRes.skippedCount} 条重复或无效项",
+                                "✓ Imported ${importRes.addedCount} phrase(s), skipped ${importRes.skippedCount}",
+                                "✓ 已批次匯入 ${importRes.addedCount} 條常用語，略過 ${importRes.skippedCount} 條重複或無效項"
+                            )
+                        } else {
+                            AppStrings.pick(
+                                appLang,
+                                "✓ 已批量导入 ${importRes.addedCount} 条常用语",
+                                "✓ Imported ${importRes.addedCount} phrase(s)",
+                                "✓ 已批次匯入 ${importRes.addedCount} 條常用語"
+                            )
+                        }
                     } else {
                         AppStrings.pick(
                             appLang,
-                            "✓ 已批量导入 ${importRes.addedCount} 条常用语",
-                            "✓ Imported ${importRes.addedCount} phrase(s)",
-                            "✓ 已批次匯入 ${importRes.addedCount} 條常用語"
+                            "未新增常用语（已跳过 ${importRes.skippedCount} 条重复或无效项，原有短码未覆盖）",
+                            "No new phrases added (skipped ${importRes.skippedCount}; existing codes kept)",
+                            "未新增常用語（已略過 ${importRes.skippedCount} 條重複或無效項，原有短碼未覆蓋）"
                         )
                     }
-                } else {
-                    AppStrings.pick(
-                        appLang,
-                        "未新增常用语（已跳过 ${importRes.skippedCount} 条重复或无效项，原有短码未覆盖）",
-                        "No new phrases added (skipped ${importRes.skippedCount}; existing codes kept)",
-                        "未新增常用語（已略過 ${importRes.skippedCount} 條重複或無效項，原有短碼未覆蓋）"
-                    )
                 }
+                showBatchImportDialog = false
+                batchImportDraft = ""
                 Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            }
+        )
+    }
+
+    if (showDirectCommandEditor) {
+        AndroidDirectCommandEditorDialog(
+            initialCommand = editingDirectCommand,
+            onDismiss = { showDirectCommandEditor = false },
+            onSave = { updated ->
+                val saved = directCommandRegistry?.upsert(updated, persist = true) == true
+                showDirectCommandEditor = false
+                if (saved) {
+                    directCommandsVersion++
+                    directCommandsExpanded = true
+                    val codeHint = if (updated.scope == com.typefree.core.ime.enhancer.CommandScope.SLASH_GLOBAL) {
+                        "/${updated.code}"
+                    } else {
+                        updated.code
+                    }
+                    Toast.makeText(
+                        context,
+                        AppStrings.pick(
+                            appLang,
+                            "✓ 已保存直通车 $codeHint",
+                            "✓ Saved direct command $codeHint",
+                            "✓ 已儲存直通車 $codeHint"
+                        ),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        )
+    }
+
+    if (showDirectCommandImportDialog) {
+        AndroidDirectCommandImportDialog(
+            draftText = directCommandImportDraft,
+            appLang = appLang,
+            onDraftChange = { directCommandImportDraft = it },
+            onPasteClipboard = {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                if (clip.isBlank()) {
+                    Toast.makeText(
+                        context,
+                        AppStrings.pick(appLang, "剪贴板为空", "Clipboard is empty", "剪貼簿為空"),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    directCommandImportDraft = clip
+                }
+            },
+            onDismiss = { showDirectCommandImportDialog = false },
+            onConfirmImport = { raw ->
+                val reg = directCommandRegistry
+                if (reg != null) {
+                    val report = AndroidDirectCommandImporter.importDirectCommands(
+                        registry = reg,
+                        rawText = raw
+                    )
+                    if (report.importedCount > 0) {
+                        directCommandsVersion++
+                        directCommandsExpanded = true
+                    }
+                    val mixed = com.typefree.ime.ime.engine.MixedPhraseAndDirectImportReport(
+                        snippetResult = com.typefree.ime.data.BatchSnippetImportResult(emptyList(), 0, 0),
+                        directResult = report
+                    )
+                    Toast.makeText(context, mixed.formatSummary(appLang), Toast.LENGTH_LONG).show()
+                }
+                showDirectCommandImportDialog = false
+                directCommandImportDraft = ""
             }
         )
     }
@@ -773,10 +1026,27 @@ private fun CommonPhrasesSubPage(
     phrases: List<SnippetEntry>,
     allPhrases: List<SnippetEntry>,
     starterPacks: List<StarterPresetPack>,
+    directCommands: List<UserDirectCommand>,
+    directCommandsExpanded: Boolean,
+    onToggleDirectCommandsExpanded: () -> Unit,
+    onCreateDirectCommand: () -> Unit,
+    onOpenDirectCommandImport: () -> Unit,
+    onEditDirectCommand: (UserDirectCommand) -> Unit,
+    onToggleDirectCommandEnabled: (UserDirectCommand, Boolean) -> Unit,
+    onDeleteDirectCommand: (UserDirectCommand) -> Unit,
     totalCount: Int,
     canReorder: Boolean,
     searchQuery: String,
     onSearchChange: (String) -> Unit,
+    phraseFilter: Int,
+    onPhraseFilterChange: (Int) -> Unit,
+    phraseBatchMode: Boolean,
+    selectedPhraseIds: Set<String>,
+    onToggleBatchMode: () -> Unit,
+    onToggleSelectPhrase: (String) -> Unit,
+    onSelectAllVisiblePhrases: () -> Unit,
+    onBatchSetEnabled: (Boolean) -> Unit,
+    onBatchDeletePhrases: () -> Unit,
     onCreateNew: () -> Unit,
     onOpenBatchImport: () -> Unit,
     onOpenExport: () -> Unit,
@@ -803,179 +1073,409 @@ private fun CommonPhrasesSubPage(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item(key = "phrases_search_and_tools") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+            // Outer Column has no spacedBy so SmoothDisclosure for batch bar collapses with zero vertical jump
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .settingSearchAnchor(SettingAnchorId.CLIPBOARD_COMMON_PHRASES, cornerRadius = 12.dp)
             ) {
-                // Single-line compact search bar placed right below the 3-segment switcher
-                Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(38.dp),
-                    shape = ContinuousRoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(
-                        1.dp,
-                        if (searchQuery.isNotEmpty()) {
-                            TypeFreeEmerald.copy(alpha = 0.55f)
-                        } else {
-                            MaterialTheme.colorScheme.outline.copy(alpha = 0.36f)
-                        }
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
+                    // Single-line compact search bar placed right below the 3-segment switcher
+                    Surface(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = TypeFreeIcons.Search,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
+                            .weight(1f)
+                            .height(38.dp),
+                        shape = ContinuousRoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (searchQuery.isNotEmpty()) {
+                                TypeFreeEmerald.copy(alpha = 0.55f)
+                            } else {
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.36f)
+                            }
                         )
-                        Box(
-                            modifier = Modifier.weight(1f),
-                            contentAlignment = Alignment.CenterStart
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            if (searchQuery.isEmpty()) {
-                                Text(
-                                    text = tr(
-                                        "搜索常用语、备注或 /编码…",
-                                        "Search phrases, labels, or /code…",
-                                        "搜尋常用語、備註或 /編碼…"
+                            Icon(
+                                imageVector = TypeFreeIcons.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (searchQuery.isEmpty()) {
+                                    Text(
+                                        text = tr(
+                                            "搜索常用语或 /编码",
+                                            "Search phrases or /code",
+                                            "搜尋常用語或 /編碼"
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontSize = 13.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                BasicTextField(
+                                    value = searchQuery,
+                                    onValueChange = onSearchChange,
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 13.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
                                     ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontSize = 13.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    cursorBrush = SolidColor(TypeFreeEmerald),
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                             }
-                            BasicTextField(
-                                value = searchQuery,
-                                onValueChange = onSearchChange,
-                                singleLine = true,
-                                textStyle = MaterialTheme.typography.bodySmall.copy(
-                                    fontSize = 13.sp,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                ),
-                                cursorBrush = SolidColor(TypeFreeEmerald),
-                                modifier = Modifier.fillMaxWidth()
+                            if (searchQuery.isNotEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onSearchChange("") },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = tr("清除", "Clear", "清除"),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Compact secondary pill: Import
+                    Surface(
+                        onClick = onOpenBatchImport,
+                        modifier = Modifier.height(38.dp),
+                        shape = ContinuousRoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.36f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = TypeFreeIcons.TrayImport,
+                                contentDescription = tr("批量导入", "Batch Import", "批次匯入"),
+                                tint = TypeFreeEmerald,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = tr("导入", "Import", "匯入"),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
-                        if (searchQuery.isNotEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .clip(CircleShape)
-                                    .clickable { onSearchChange("") },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = tr("清除", "Clear", "清除"),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
+                    }
+
+                    // Compact secondary pill: Export
+                    val exportEnabled = totalCount > 0
+                    Surface(
+                        onClick = onOpenExport,
+                        enabled = exportEnabled,
+                        modifier = Modifier.height(38.dp),
+                        shape = ContinuousRoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.outline.copy(alpha = if (exportEnabled) 0.36f else 0.2f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = TypeFreeIcons.TrayExport,
+                                contentDescription = tr("导出", "Export", "匯出"),
+                                tint = if (exportEnabled) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                },
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = tr("导出", "Export", "匯出"),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (exportEnabled) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
+                                },
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }
 
-                // Compact secondary pill: Import
-                Surface(
-                    onClick = onOpenBatchImport,
-                    modifier = Modifier.height(38.dp),
-                    shape = ContinuousRoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.36f))
-                ) {
+                // Compact quick-filter pills + right-aligned batch toggle
+                if (totalCount > 0) {
+                    Spacer(modifier = Modifier.height(8.dp))
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = TypeFreeIcons.TrayImport,
-                            contentDescription = tr("批量导入", "Batch Import", "批次匯入"),
-                            tint = TypeFreeEmerald,
-                            modifier = Modifier.size(14.dp)
+                        val filterOptions = listOf(
+                            0 to tr("全部", "All", "全部"),
+                            1 to tr("快捷码", "/Code", "快捷碼"),
+                            2 to tr("语音", "Voice", "語音"),
+                            3 to tr("已停用", "Disabled", "已停用")
                         )
-                        Text(
-                            text = tr("导入", "Import", "匯入"),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            filterOptions.forEach { (idx, label) ->
+                                val selected = phraseFilter == idx
+                                Surface(
+                                    onClick = { onPhraseFilterChange(idx) },
+                                    modifier = Modifier.height(28.dp),
+                                    shape = ContinuousRoundedCornerShape(9.dp),
+                                    color = if (selected) {
+                                        TypeFreeEmerald.copy(alpha = 0.14f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surface
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) {
+                                            TypeFreeEmerald.copy(alpha = 0.58f)
+                                        } else {
+                                            MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+                                        }
+                                    )
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(horizontal = 10.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (selected) {
+                                                TypeFreeEmerald
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+                        }
 
-                // Compact secondary pill: Export
-                val exportEnabled = totalCount > 0
-                Surface(
-                    onClick = onOpenExport,
-                    enabled = exportEnabled,
-                    modifier = Modifier.height(38.dp),
-                    shape = ContinuousRoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(
-                        1.dp,
-                        MaterialTheme.colorScheme.outline.copy(alpha = if (exportEnabled) 0.36f else 0.2f)
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = TypeFreeIcons.TrayExport,
-                            contentDescription = tr("导出", "Export", "匯出"),
-                            tint = if (exportEnabled) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                        Surface(
+                            onClick = onToggleBatchMode,
+                            modifier = Modifier.height(28.dp),
+                            shape = ContinuousRoundedCornerShape(9.dp),
+                            color = if (phraseBatchMode) {
+                                TypeFreeEmerald
                             } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                MaterialTheme.colorScheme.surface
                             },
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = tr("导出", "Export", "匯出"),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = if (exportEnabled) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
-                            },
-                            maxLines = 1,
-                            softWrap = false
-                        )
+                            border = BorderStroke(
+                                1.dp,
+                                if (phraseBatchMode) {
+                                    TypeFreeEmerald
+                                } else {
+                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.34f)
+                                }
+                            )
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (phraseBatchMode) {
+                                        tr("完成", "Done", "完成")
+                                    } else {
+                                        tr("批量", "Batch", "批次")
+                                    },
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (phraseBatchMode) {
+                                        Color.White
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+
+                    // Compact emerald-tinted batch action bar (zero spacedBy jump)
+                    SmoothDisclosure(expanded = phraseBatchMode) {
+                        val hasSelection = selectedPhraseIds.isNotEmpty()
+                        val allVisibleSelected = phrases.isNotEmpty() && phrases.all { it.id in selectedPhraseIds }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp)
+                        ) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = ContinuousRoundedCornerShape(12.dp),
+                                color = TypeFreeEmerald.copy(alpha = 0.10f),
+                                border = BorderStroke(1.dp, TypeFreeEmerald.copy(alpha = 0.32f))
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = tr(
+                                            "已选 ${selectedPhraseIds.size} 条",
+                                            "${selectedPhraseIds.size} sel",
+                                            "已選 ${selectedPhraseIds.size} 條"
+                                        ),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = TypeFreeEmerald,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    Row(
+                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        BatchActionPill(
+                                            label = if (allVisibleSelected) {
+                                                tr("取消", "None", "取消")
+                                            } else {
+                                                tr("全选", "All", "全選")
+                                            },
+                                            enabled = phrases.isNotEmpty(),
+                                            containerColor = MaterialTheme.colorScheme.surface,
+                                            contentColor = MaterialTheme.colorScheme.onSurface,
+                                            borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.30f),
+                                            onClick = onSelectAllVisiblePhrases
+                                        )
+                                        BatchActionPill(
+                                            label = tr("启用", "Enable", "啟用"),
+                                            enabled = hasSelection,
+                                            containerColor = TypeFreeEmerald.copy(alpha = 0.16f),
+                                            contentColor = TypeFreeEmerald,
+                                            borderColor = TypeFreeEmerald.copy(alpha = 0.42f),
+                                            onClick = { onBatchSetEnabled(true) }
+                                        )
+                                        BatchActionPill(
+                                            label = tr("停用", "Disable", "停用"),
+                                            enabled = hasSelection,
+                                            containerColor = MaterialTheme.colorScheme.surface,
+                                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.30f),
+                                            onClick = { onBatchSetEnabled(false) }
+                                        )
+                                        BatchActionPill(
+                                            label = tr("删除", "Delete", "刪除"),
+                                            enabled = hasSelection,
+                                            containerColor = TypeFreeRose,
+                                            contentColor = Color.White,
+                                            borderColor = TypeFreeRose,
+                                            onClick = onBatchDeletePhrases
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
 
-        if (starterPacks.isNotEmpty() && searchQuery.isBlank()) {
-            item(key = "phrases_starter_packs") {
-                StarterPresetPacksStrip(
-                    packs = starterPacks,
-                    existingPhrases = allPhrases,
-                    appliedCount = appliedStarterPackCount,
-                    expanded = starterPacksExpanded,
-                    onToggleExpanded = { starterPacksExpanded = !starterPacksExpanded },
-                    appLang = appLang,
-                    onImportPack = onImportStarterPack
-                )
+        if (!phraseBatchMode && phraseFilter == 0) {
+            val showStarterPacks = starterPacks.isNotEmpty() && searchQuery.isBlank()
+            item(key = "phrases_tools_group_card") {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = ContinuousRoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(
+                        1.dp,
+                        if (starterPacksExpanded || directCommandsExpanded) {
+                            TypeFreeEmerald.copy(alpha = 0.34f)
+                        } else {
+                            MaterialTheme.colorScheme.outline.copy(alpha = 0.34f)
+                        }
+                    )
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (showStarterPacks) {
+                            StarterPresetPacksStrip(
+                                packs = starterPacks,
+                                existingPhrases = allPhrases,
+                                appliedCount = appliedStarterPackCount,
+                                expanded = starterPacksExpanded,
+                                onToggleExpanded = { starterPacksExpanded = !starterPacksExpanded },
+                                appLang = appLang,
+                                onImportPack = onImportStarterPack,
+                                embeddedInGroupCard = true
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)
+                            )
+                        }
+                        AndroidDirectCommandsCard(
+                            allCommands = directCommands,
+                            searchQuery = searchQuery,
+                            expanded = directCommandsExpanded,
+                            onToggleExpanded = onToggleDirectCommandsExpanded,
+                            appLang = appLang,
+                            onCreateNew = onCreateDirectCommand,
+                            onOpenImport = onOpenDirectCommandImport,
+                            onEdit = onEditDirectCommand,
+                            onToggleEnabled = onToggleDirectCommandEnabled,
+                            onDelete = onDeleteDirectCommand,
+                            embeddedInGroupCard = true
+                        )
+                    }
+                }
             }
         }
 
@@ -995,15 +1495,30 @@ private fun CommonPhrasesSubPage(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = if (searchQuery.isBlank()) {
-                                tr("暂无常用语", "No Common Phrases Yet", "暫無常用語")
-                            } else {
-                                tr("未找到匹配「$searchQuery」的常用语", "No phrases matching \"$searchQuery\"", "找不到符合「$searchQuery」的常用語")
+                            text = when {
+                                searchQuery.isNotBlank() -> tr(
+                                    "未找到匹配「$searchQuery」的常用语",
+                                    "No phrases matching \"$searchQuery\"",
+                                    "找不到符合「$searchQuery」的常用語"
+                                )
+                                phraseFilter != 0 -> tr(
+                                    "当前筛选条件下暂无常用语",
+                                    "No phrases in this filter",
+                                    "目前篩選條件下暫無常用語"
+                                )
+                                else -> tr("暂无常用语", "No Common Phrases Yet", "暫無常用語")
                             },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
-                        if (searchQuery.isBlank()) {
+                        if (searchQuery.isBlank() && phraseFilter != 0) {
+                            OutlinedButton(
+                                onClick = { onPhraseFilterChange(0) },
+                                shape = ContinuousRoundedCornerShape(10.dp)
+                            ) {
+                                Text(tr("查看全部常用语", "Show All Phrases", "檢視全部常用語"))
+                            }
+                        } else if (searchQuery.isBlank()) {
                             Text(
                                 text = tr(
                                     "可将常用邮箱、收货地址、发票抬头或高频回复保存在这里，支持面板点选、/快捷码与语音口令。",
@@ -1044,9 +1559,12 @@ private fun CommonPhrasesSubPage(
             itemsIndexed(phrases, key = { _, item -> "phrase_${item.id}" }) { idx, phrase ->
                 CommonPhraseEntryCard(
                     phrase = phrase,
+                    batchMode = phraseBatchMode,
+                    selected = phrase.id in selectedPhraseIds,
                     canMoveUp = canReorder && idx > 0,
                     canMoveDown = canReorder && idx < phrases.lastIndex,
                     appLang = appLang,
+                    onToggleSelect = { onToggleSelectPhrase(phrase.id) },
                     onToggleEnabled = { enabled -> onToggleEnabled(phrase.id, enabled) },
                     onMoveUp = { onMove(phrase.id, -1) },
                     onMoveDown = { onMove(phrase.id, 1) },
@@ -1059,13 +1577,48 @@ private fun CommonPhrasesSubPage(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BatchActionPill(
+    label: String,
+    enabled: Boolean,
+    containerColor: Color,
+    contentColor: Color,
+    borderColor: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.height(26.dp),
+        shape = ContinuousRoundedCornerShape(7.dp),
+        color = if (enabled) containerColor else containerColor.copy(alpha = 0.35f),
+        border = BorderStroke(1.dp, if (enabled) borderColor else borderColor.copy(alpha = 0.25f))
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (enabled) contentColor else contentColor.copy(alpha = 0.42f),
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
 @Composable
 private fun CommonPhraseEntryCard(
     phrase: SnippetEntry,
+    batchMode: Boolean,
+    selected: Boolean,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
     appLang: AppLang,
+    onToggleSelect: () -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
@@ -1086,258 +1639,121 @@ private fun CommonPhraseEntryCard(
     }
     val triggers = remember(phrase.voiceTriggers) { SnippetMatcher.parseTriggerList(phrase.voiceTriggers) }
     val voiceBadge = remember(triggers) { CommonPhrasesUiHelper.formatVoiceTriggerBadge(triggers) }
+
+    val contentLines = remember(phrase.content) {
+        phrase.content.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+    }
+    val firstContentLine = contentLines.firstOrNull().orEmpty()
+    val singleLineContent = remember(contentLines) { contentLines.joinToString(" ") }
     val hasDistinctTitle = phrase.title.isNotBlank() && phrase.title.trim() != phrase.content.trim()
-    val showTapOnlyBadge = shortcutBadge.isEmpty() && voiceBadge.isEmpty() && !hasDistinctTitle
+    val displayTitle = if (phrase.title.isNotBlank()) phrase.title.trim() else firstContentLine
+    val bodyPreview = remember(hasDistinctTitle, contentLines, singleLineContent, firstContentLine) {
+        when {
+            hasDistinctTitle -> singleLineContent
+            contentLines.size > 1 -> contentLines.drop(1).joinToString(" ")
+            firstContentLine.length > 16 -> singleLineContent
+            else -> ""
+        }
+    }
+    val showBadgesRow = shortcutBadge.isNotEmpty() || voiceBadge.isNotEmpty() || !phrase.enabled
     var overflowMenuExpanded by remember { mutableStateOf(false) }
 
     Surface(
-        onClick = onEdit,
+        onClick = if (batchMode) onToggleSelect else onEdit,
         modifier = Modifier.fillMaxWidth(),
-        shape = ContinuousRoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
+        shape = ContinuousRoundedCornerShape(14.dp),
+        color = if (batchMode && selected) {
+            TypeFreeEmerald.copy(alpha = 0.08f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
         border = BorderStroke(
             1.dp,
-            if (phrase.enabled) {
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.34f)
-            } else {
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.18f)
+            when {
+                batchMode && selected -> TypeFreeEmerald.copy(alpha = 0.65f)
+                phrase.enabled -> MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)
+                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)
             }
         )
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 12.dp, vertical = 9.dp)
         ) {
-            // Header: title + compact metadata badges on the left, compact Switch on the right
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    if (hasDistinctTitle) {
-                        Text(
-                            text = phrase.title.trim(),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (phrase.enabled) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (shortcutBadge.isNotEmpty() || voiceBadge.isNotEmpty() || showTapOnlyBadge) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            if (shortcutBadge.isNotEmpty()) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = TypeFreeEmerald.copy(alpha = if (phrase.enabled) 0.12f else 0.06f)
-                                ) {
-                                    Text(
-                                        text = shortcutBadge,
-                                        fontSize = 11.sp,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (phrase.enabled) {
-                                            TypeFreeEmerald
-                                        } else {
-                                            TypeFreeEmerald.copy(alpha = 0.55f)
-                                        },
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.5.dp)
-                                    )
-                                }
-                            }
-                            if (voiceBadge.isNotEmpty()) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(
-                                        alpha = if (phrase.enabled) 0.75f else 0.42f
-                                    )
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = TypeFreeIcons.Mic,
-                                            contentDescription = null,
-                                            tint = if (phrase.enabled) {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                            },
-                                            modifier = Modifier.size(12.dp)
-                                        )
-                                        Text(
-                                            text = voiceBadge,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = if (phrase.enabled) {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                            },
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                            if (showTapOnlyBadge) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = TypeFreeAmber.copy(alpha = 0.12f)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = TypeFreeIcons.Pin,
-                                            contentDescription = null,
-                                            tint = TypeFreeAmber,
-                                            modifier = Modifier.size(11.dp)
-                                        )
-                                        Text(
-                                            text = tr("面板点选", "Tap-to-Paste", "面板點選"),
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = TypeFreeAmber
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Box(
-                    modifier = Modifier.height(28.dp),
-                    contentAlignment = Alignment.CenterEnd
-                ) {
-                    Switch(
-                        checked = phrase.enabled,
-                        onCheckedChange = onToggleEnabled,
-                        modifier = Modifier.scale(0.82f),
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = TypeFreeEmerald,
-                            checkedBorderColor = TypeFreeEmerald
-                        )
-                    )
-                }
-            }
-
-            // Body preview: calm 2-line preview with comfortable line height
-            Text(
-                text = phrase.content,
-                style = MaterialTheme.typography.bodyMedium,
-                fontSize = 13.5.sp,
-                lineHeight = 19.sp,
-                color = if (phrase.enabled) {
-                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.58f)
-                },
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
-
-            // Clean lightweight footer: Copy + Edit + Overflow menu (Move Up / Move Down / Delete)
+            // Line 1: optional batch checkbox + bold title + inline Copy / Switch / Overflow menu
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (!phrase.enabled) {
-                    Text(
-                        text = tr("已停用", "Disabled", "已停用"),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                if (batchMode) {
+                    Checkbox(
+                        checked = selected,
+                        onCheckedChange = null,
+                        modifier = Modifier
+                            .size(24.dp)
+                            .scale(0.86f),
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = TypeFreeEmerald,
+                            uncheckedColor = MaterialTheme.colorScheme.outline
+                        )
                     )
-                } else {
-                    Spacer(modifier = Modifier.width(1.dp))
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = onCopy)
-                            .padding(horizontal = 8.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                Text(
+                    text = displayTitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (phrase.enabled) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f)
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+
+                if (!batchMode) {
+                    IconButton(
+                        onClick = onCopy,
+                        modifier = Modifier.size(30.dp)
                     ) {
                         Icon(
                             imageVector = TypeFreeIcons.Copy,
-                            contentDescription = null,
+                            contentDescription = tr("复制", "Copy", "複製"),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = tr("复制", "Copy", "複製"),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            modifier = Modifier.size(14.dp)
                         )
                     }
 
-                    Row(
+                    Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = onEdit)
-                            .padding(horizontal = 8.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            .width(42.dp)
+                            .height(28.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = tr("编辑", "Edit", "編輯"),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        TypeFreeSwitch(
+                            checked = phrase.enabled,
+                            onCheckedChange = onToggleEnabled,
+                            modifier = Modifier.scale(0.76f)
                         )
                     }
 
                     Box {
-                        Box(
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { overflowMenuExpanded = true },
-                            contentAlignment = Alignment.Center
+                        IconButton(
+                            onClick = { overflowMenuExpanded = true },
+                            modifier = Modifier.size(28.dp)
                         ) {
                             Icon(
                                 imageVector = TypeFreeIcons.MoreHoriz,
                                 contentDescription = tr("更多操作", "More actions", "更多操作"),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .rotate(90f)
                             )
                         }
 
@@ -1345,7 +1761,36 @@ private fun CommonPhraseEntryCard(
                             expanded = overflowMenuExpanded,
                             onDismissRequest = { overflowMenuExpanded = false }
                         ) {
+                            DropdownMenuItem(
+                                text = { Text(tr("编辑", "Edit", "編輯"), fontSize = 13.sp) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Edit,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                onClick = {
+                                    overflowMenuExpanded = false
+                                    onEdit()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(tr("复制", "Copy", "複製"), fontSize = 13.sp) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = TypeFreeIcons.Copy,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                },
+                                onClick = {
+                                    overflowMenuExpanded = false
+                                    onCopy()
+                                }
+                            )
                             if (canMoveUp || canMoveDown) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
                                 DropdownMenuItem(
                                     text = { Text(tr("上移", "Move Up", "上移"), fontSize = 13.sp) },
                                     enabled = canMoveUp,
@@ -1376,8 +1821,8 @@ private fun CommonPhraseEntryCard(
                                         onMoveDown()
                                     }
                                 )
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
                             }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
                             DropdownMenuItem(
                                 text = {
                                     Text(
@@ -1403,6 +1848,124 @@ private fun CommonPhraseEntryCard(
                     }
                 }
             }
+
+            // Line 2: clean 1-line body preview
+            if (bodyPreview.isNotEmpty()) {
+                Text(
+                    text = bodyPreview,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = if (phrase.enabled) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.56f)
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp)
+                )
+            }
+
+            // Line 3: compact single-row badges (ONLY rendered if shortcut / voice trigger / disabled)
+            if (showBadgesRow) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 3.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (shortcutBadge.isNotEmpty()) {
+                        Surface(
+                            modifier = Modifier.height(20.dp),
+                            shape = RoundedCornerShape(6.dp),
+                            color = TypeFreeEmerald.copy(alpha = if (phrase.enabled) 0.12f else 0.06f)
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = shortcutBadge,
+                                    fontSize = 10.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (phrase.enabled) {
+                                        TypeFreeEmerald
+                                    } else {
+                                        TypeFreeEmerald.copy(alpha = 0.55f)
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                    if (voiceBadge.isNotEmpty()) {
+                        Surface(
+                            modifier = Modifier.height(20.dp),
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(
+                                alpha = if (phrase.enabled) 0.78f else 0.42f
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = TypeFreeIcons.Mic,
+                                    contentDescription = null,
+                                    tint = if (phrase.enabled) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                    },
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = voiceBadge,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (phrase.enabled) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                    if (!phrase.enabled) {
+                        Surface(
+                            modifier = Modifier.height(20.dp),
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = tr("已停用", "Disabled", "已停用"),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1416,7 +1979,8 @@ private fun StarterPresetPacksStrip(
     expanded: Boolean,
     onToggleExpanded: () -> Unit,
     appLang: AppLang,
-    onImportPack: (StarterPresetPack) -> Unit
+    onImportPack: (StarterPresetPack) -> Unit,
+    embeddedInGroupCard: Boolean = false
 ) {
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
@@ -1424,12 +1988,7 @@ private fun StarterPresetPacksStrip(
         label = "starterPacksChevronRotation"
     )
 
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = ContinuousRoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.34f))
-    ) {
+    val content: @Composable () -> Unit = {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Compact collapsible banner header
             Row(
@@ -1443,7 +2002,7 @@ private fun StarterPresetPacksStrip(
                 Box(
                     modifier = Modifier
                         .size(28.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(ContinuousRoundedCornerShape(8.dp))
                         .background(TypeFreeEmerald.copy(alpha = 0.12f)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1642,6 +2201,19 @@ private fun StarterPresetPacksStrip(
             }
         }
     }
+
+    if (embeddedInGroupCard) {
+        content()
+    } else {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = ContinuousRoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.34f))
+        ) {
+            content()
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1715,7 +2287,7 @@ private fun ClipboardHistorySubPage(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
                             placeholder = {
-                                Text(tr("搜索全部复制记录…", "Search clipboard history…", "搜尋全部複製紀錄…"), fontSize = 13.sp)
+                                Text(tr("搜索剪贴板记录…", "Search clipboard records…", "搜尋剪貼簿紀錄…"), fontSize = 13.sp)
                             },
                             leadingIcon = {
                                 Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1770,7 +2342,7 @@ private fun ClipboardHistorySubPage(
                             ) {
                                 Text(
                                     text = if (confirmClearAll) tr("再点一次确认清空", "Tap again to confirm", "再點一次確認清空")
-                                    else tr("清空历史 ($totalCount)", "Clear ($totalCount)", "清空歷史 ($totalCount)"),
+                                    else tr("清空剪贴板 ($totalCount)", "Clear ($totalCount)", "清空剪貼簿 ($totalCount)"),
                                     color = TypeFreeRose,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold
@@ -1797,8 +2369,8 @@ private fun ClipboardHistorySubPage(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = if (totalCount == 0) tr("暂无剪贴板历史记录", "No Clipboard History", "暫無剪貼簿歷史紀錄")
-                                else tr("没有符合筛选条件的记录", "No Matching Clips", "沒有符合篩選條件的紀錄"),
+                                text = if (totalCount == 0) tr("暂无剪贴板记录", "No Clipboard Records", "暫無剪貼簿紀錄")
+                                else tr("没有符合筛选条件的剪贴板记录", "No Matching Clips", "沒有符合篩選條件的剪貼簿紀錄"),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
@@ -1955,18 +2527,79 @@ private fun ClipboardHistorySubPage(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ClipboardRulesSubPage(
     repository: AppRepository
 ) {
+    val context = LocalContext.current
     val appLang = LocalAppLanguage.current
     val settings by repository.settings.collectAsState()
     val resolvedBottomSyms = remember(settings.clipboardBottomSymbols) {
         settings.resolvedClipboardBottomSymbols()
     }
-    var bottomSymsDraft by remember(resolvedBottomSyms) {
-        mutableStateOf(ClipboardBottomSymbols.toEditableText(resolvedBottomSyms))
+    var selectedSlotIdx by remember { mutableStateOf<Int?>(null) }
+    var lastSelectedSlotIdx by remember { mutableIntStateOf(0) }
+    var paletteCategoryIdx by rememberSaveable { mutableIntStateOf(0) }
+    var customSymbolDraft by remember { mutableStateOf("") }
+
+    val activeSlotIdx = selectedSlotIdx?.takeIf { it in resolvedBottomSyms.indices }
+    LaunchedEffect(activeSlotIdx) {
+        if (activeSlotIdx != null) {
+            lastSelectedSlotIdx = activeSlotIdx
+        }
+    }
+
+    val cnPunctuation = remember {
+        listOf("，", "。", "：", "；", "？", "！", "、", "·", "～", "（", "）", "【", "】", "《", "》")
+    }
+    val enSymbols = remember {
+        listOf(":", ",", ".", ";", "?", "!", "/", "\\", "|", "\"", "'", "(", ")", "[", "]", "<", ">", "~")
+    }
+    val commonExtended = remember {
+        listOf("@", "#", "&", "=", "-", "_", "+", "*", "%", "$", "¥", "->", "\n")
+    }
+    val activeSymbolSet = remember(resolvedBottomSyms) { resolvedBottomSyms.toSet() }
+
+    fun commitSymbols(next: List<String>) {
+        val sanitized = ClipboardBottomSymbols.sanitizeList(next)
+        val stored = if (sanitized == ClipboardBottomSymbols.DEFAULT_SYMBOLS) null else sanitized
+        repository.updateSettings { it.copy(clipboardBottomSymbols = stored) }
+    }
+
+    fun submitCustomSymbol() {
+        val raw = customSymbolDraft.trim { it == ' ' || it == '\r' || it == '\t' }
+        val normalized = when {
+            raw == "\\n" || raw == "↵" || raw == "\n" -> "\n"
+            else -> raw.take(ClipboardBottomSymbols.MAX_TOKEN_LENGTH)
+        }
+        if (normalized.isEmpty()) {
+            customSymbolDraft = ""
+            return
+        }
+        if (normalized in activeSymbolSet) {
+            Toast.makeText(
+                context,
+                AppStrings.pick(appLang, "该符号已在底栏中", "Symbol already in bottom bar", "該符號已在底欄中"),
+                Toast.LENGTH_SHORT
+            ).show()
+            customSymbolDraft = ""
+            return
+        }
+        if (resolvedBottomSyms.size >= ClipboardBottomSymbols.MAX_SYMBOLS) {
+            Toast.makeText(
+                context,
+                AppStrings.pick(
+                    appLang,
+                    "最多可配置 ${ClipboardBottomSymbols.MAX_SYMBOLS} 个符号",
+                    "Up to ${ClipboardBottomSymbols.MAX_SYMBOLS} symbols allowed",
+                    "最多可設定 ${ClipboardBottomSymbols.MAX_SYMBOLS} 個符號"
+                ),
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        commitSymbols(resolvedBottomSyms + normalized)
+        customSymbolDraft = ""
     }
 
     LazyColumn(
@@ -1976,7 +2609,9 @@ private fun ClipboardRulesSubPage(
     ) {
         item(key = "rules_switches") {
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .settingSearchAnchor(SettingAnchorId.CLIPBOARD_HISTORY_RULES, cornerRadius = 16.dp),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
@@ -2017,29 +2652,21 @@ private fun ClipboardRulesSubPage(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            HistoryRetention.entries.forEach { option ->
-                                val selected = settings.clipboardRetention == option
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = {
-                                        repository.updateSettings { it.copy(clipboardRetention = option) }
-                                    },
-                                    label = {
-                                        Text(
-                                            text = AppStrings.historyRetentionLabel(option, appLang),
-                                            fontSize = 12.sp
-                                        )
-                                    },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = TypeFreeEmerald,
-                                        selectedLabelColor = Color.White
-                                    )
-                                )
-                            }
+                        AlignedSelectionGrid(
+                            items = HistoryRetention.entries,
+                            columns = 3,
+                            horizontalSpacing = 8.dp,
+                            verticalSpacing = 8.dp
+                        ) { option, tileMod ->
+                            val selected = settings.clipboardRetention == option
+                            AlignedOptionTile(
+                                label = AppStrings.historyRetentionLabel(option, appLang),
+                                selected = selected,
+                                onClick = {
+                                    repository.updateSettings { it.copy(clipboardRetention = option) }
+                                },
+                                modifier = tileMod
+                            )
                         }
                     }
 
@@ -2077,69 +2704,385 @@ private fun ClipboardRulesSubPage(
         }
 
         item(key = "rules_bottom_symbols") {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+            MochiGroupedCard(cornerRadius = 18.dp) {
+                // Header row: title + count badge + Reset button
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
                         Text(
                             text = tr("剪贴板底部快捷符号", "Clipboard Bottom Quick Symbols", "剪貼簿底部快捷符號"),
                             style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        TextButton(
-                            onClick = {
-                                bottomSymsDraft = ClipboardBottomSymbols.toEditableText(ClipboardBottomSymbols.DEFAULT_SYMBOLS)
-                                repository.updateSettings { it.copy(clipboardBottomSymbols = null) }
-                            }
+                        Surface(
+                            shape = CircleShape,
+                            color = TypeFreeEmerald.copy(alpha = 0.12f)
                         ) {
-                            Text(tr("恢复默认", "Reset", "恢復預設"), style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                text = "${resolvedBottomSyms.size}/${ClipboardBottomSymbols.MAX_SYMBOLS}",
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TypeFreeEmerald,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
                         }
                     }
-                    Text(
-                        text = tr(
-                            "以空格分隔多个符号（输入 \\n 代表换行），剪贴板底栏支持左右滑动与长按滑选",
-                            "Separate symbols with spaces (use \\n for newline); supports horizontal scroll & hold-slide",
-                            "以空格分隔多個符號（輸入 \\n 代表換行），剪貼簿底欄支援滑動與長按滑選"
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    TextButton(
+                        onClick = {
+                            selectedSlotIdx = null
+                            repository.updateSettings { it.copy(clipboardBottomSymbols = null) }
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                     ) {
-                        OutlinedTextField(
-                            value = bottomSymsDraft,
-                            onValueChange = { bottomSymsDraft = it },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp),
-                            textStyle = MaterialTheme.typography.bodySmall
+                        Text(
+                            text = tr("恢复默认", "Reset", "恢復預設"),
+                            style = MaterialTheme.typography.labelMedium
                         )
-                        OutlinedButton(
-                            onClick = {
-                                val parsed = ClipboardBottomSymbols.fromEditableText(bottomSymsDraft)
-                                val stored = if (parsed == ClipboardBottomSymbols.DEFAULT_SYMBOLS) null else parsed
-                                bottomSymsDraft = ClipboardBottomSymbols.toEditableText(parsed)
-                                repository.updateSettings { it.copy(clipboardBottomSymbols = stored) }
-                            },
-                            shape = RoundedCornerShape(10.dp)
+                    }
+                }
+
+                // Section A: Visual current bottom-bar preview + zero-spacedBy-jump slot toolbar
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = ContinuousRoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(tr("保存", "Save", "儲存"))
+                            resolvedBottomSyms.forEachIndexed { idx, sym ->
+                                val isSlotSelected = activeSlotIdx == idx
+                                Surface(
+                                    onClick = {
+                                        selectedSlotIdx = if (isSlotSelected) null else idx
+                                    },
+                                    modifier = Modifier
+                                        .height(34.dp)
+                                        .widthIn(min = 34.dp),
+                                    shape = ContinuousRoundedCornerShape(9.dp),
+                                    color = if (isSlotSelected) {
+                                        TypeFreeEmerald.copy(alpha = 0.16f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surface
+                                    },
+                                    border = BorderStroke(
+                                        width = if (isSlotSelected) 1.4.dp else 1.dp,
+                                        color = if (isSlotSelected) {
+                                            TypeFreeEmerald
+                                        } else {
+                                            MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)
+                                        }
+                                    )
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(horizontal = 9.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = ClipboardBottomSymbols.displayLabel(sym),
+                                            fontSize = 14.sp,
+                                            fontWeight = if (isSlotSelected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isSlotSelected) {
+                                                TypeFreeEmerald
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Compact 1-line edit toolbar revealed smoothly below preview (padding inside SmoothDisclosure)
+                    SmoothDisclosure(expanded = activeSlotIdx != null) {
+                        val safeIdx = lastSelectedSlotIdx.coerceIn(0, (resolvedBottomSyms.size - 1).coerceAtLeast(0))
+                        val safeSym = resolvedBottomSyms.getOrNull(safeIdx).orEmpty()
+                        val canMoveLeft = activeSlotIdx != null && safeIdx > 0
+                        val canMoveRight = activeSlotIdx != null && safeIdx < resolvedBottomSyms.lastIndex
+                        val canRemove = activeSlotIdx != null && resolvedBottomSyms.size > 1
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp)
+                        ) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = ContinuousRoundedCornerShape(10.dp),
+                                color = TypeFreeEmerald.copy(alpha = 0.08f),
+                                border = BorderStroke(1.dp, TypeFreeEmerald.copy(alpha = 0.28f))
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "${ClipboardBottomSymbols.displayLabel(safeSym)}  #${safeIdx + 1}",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = TypeFreeEmerald,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    Row(
+                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        BatchActionPill(
+                                            label = tr("← 左移", "← Left", "← 左移"),
+                                            enabled = canMoveLeft,
+                                            containerColor = MaterialTheme.colorScheme.surface,
+                                            contentColor = MaterialTheme.colorScheme.onSurface,
+                                            borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.30f),
+                                            onClick = {
+                                                if (safeIdx > 0) {
+                                                    val updated = resolvedBottomSyms.toMutableList()
+                                                    val tmp = updated[safeIdx - 1]
+                                                    updated[safeIdx - 1] = updated[safeIdx]
+                                                    updated[safeIdx] = tmp
+                                                    selectedSlotIdx = safeIdx - 1
+                                                    commitSymbols(updated)
+                                                }
+                                            }
+                                        )
+                                        BatchActionPill(
+                                            label = tr("右移 →", "Right →", "右移 →"),
+                                            enabled = canMoveRight,
+                                            containerColor = MaterialTheme.colorScheme.surface,
+                                            contentColor = MaterialTheme.colorScheme.onSurface,
+                                            borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.30f),
+                                            onClick = {
+                                                if (safeIdx < resolvedBottomSyms.lastIndex) {
+                                                    val updated = resolvedBottomSyms.toMutableList()
+                                                    val tmp = updated[safeIdx + 1]
+                                                    updated[safeIdx + 1] = updated[safeIdx]
+                                                    updated[safeIdx] = tmp
+                                                    selectedSlotIdx = safeIdx + 1
+                                                    commitSymbols(updated)
+                                                }
+                                            }
+                                        )
+                                        BatchActionPill(
+                                            label = tr("✕ 移除", "✕ Remove", "✕ 移除"),
+                                            enabled = canRemove,
+                                            containerColor = TypeFreeRose.copy(alpha = 0.14f),
+                                            contentColor = TypeFreeRose,
+                                            borderColor = TypeFreeRose.copy(alpha = 0.42f),
+                                            onClick = {
+                                                if (resolvedBottomSyms.size > 1) {
+                                                    val updated = resolvedBottomSyms.toMutableList()
+                                                    updated.removeAt(safeIdx)
+                                                    selectedSlotIdx = null
+                                                    commitSymbols(updated)
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    SmoothDisclosure(expanded = activeSlotIdx == null) {
+                        Text(
+                            text = tr(
+                                "点按上方任意符号可调整顺序或移除",
+                                "Tap any symbol above to reorder or remove it",
+                                "點按上方任意符號可調整順序或移除"
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.18f))
+
+                // Section B: Categorized one-tap preset palette
+                val paletteTabs = listOf(
+                    tr("中文标点", "CN Punct", "中文標點"),
+                    tr("英文符号", "EN Marks", "英文符號"),
+                    tr("常用扩展", "Extended", "常用擴充")
+                )
+                SpringSegmentedControl(
+                    options = paletteTabs,
+                    selectedIndex = paletteCategoryIdx,
+                    onSelect = { paletteCategoryIdx = it },
+                    compact = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                val activePalette = when (paletteCategoryIdx) {
+                    1 -> enSymbols
+                    2 -> commonExtended
+                    else -> cnPunctuation
+                }
+                AlignedSelectionGrid(
+                    items = activePalette,
+                    columns = 6,
+                    horizontalSpacing = 6.dp,
+                    verticalSpacing = 6.dp
+                ) { sym, tileMod ->
+                    val isSelected = sym in activeSymbolSet
+                    AlignedOptionTile(
+                        label = ClipboardBottomSymbols.displayLabel(sym),
+                        selected = isSelected,
+                        minHeight = 36.dp,
+                        onClick = {
+                            if (isSelected) {
+                                if (resolvedBottomSyms.size <= 1) {
+                                    Toast.makeText(
+                                        context,
+                                        AppStrings.pick(
+                                            appLang,
+                                            "至少保留 1 个快捷符号",
+                                            "Keep at least 1 quick symbol",
+                                            "至少保留 1 個快捷符號"
+                                        ),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                } else {
+                                    selectedSlotIdx = null
+                                    commitSymbols(resolvedBottomSyms.filterNot { it == sym })
+                                }
+                            } else {
+                                if (resolvedBottomSyms.size >= ClipboardBottomSymbols.MAX_SYMBOLS) {
+                                    Toast.makeText(
+                                        context,
+                                        AppStrings.pick(
+                                            appLang,
+                                            "最多可配置 ${ClipboardBottomSymbols.MAX_SYMBOLS} 个符号",
+                                            "Up to ${ClipboardBottomSymbols.MAX_SYMBOLS} symbols allowed",
+                                            "最多可設定 ${ClipboardBottomSymbols.MAX_SYMBOLS} 個符號"
+                                        ),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                } else {
+                                    commitSymbols(resolvedBottomSyms + sym)
+                                }
+                            }
+                        },
+                        modifier = tileMod
+                    )
+                }
+
+                // Section C: Compact + custom symbol input row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp),
+                        shape = ContinuousRoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (customSymbolDraft.isNotBlank()) {
+                                TypeFreeEmerald.copy(alpha = 0.55f)
+                            } else {
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+                            }
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (customSymbolDraft.isEmpty()) {
+                                    Text(
+                                        text = tr(
+                                            "输入自定义符号或短词，如 →、¥、↵",
+                                            "Custom symbol or token, e.g. →, ¥, ↵",
+                                            "輸入自訂符號或短詞，如 →、¥、↵"
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontSize = 12.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                BasicTextField(
+                                    value = customSymbolDraft,
+                                    onValueChange = { next ->
+                                        customSymbolDraft = next.take(ClipboardBottomSymbols.MAX_TOKEN_LENGTH + 2)
+                                    },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                    keyboardActions = KeyboardActions(onDone = { submitCustomSymbol() }),
+                                    textStyle = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 13.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    cursorBrush = SolidColor(TypeFreeEmerald),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+
+                    val canAdd = customSymbolDraft.isNotBlank()
+                    Surface(
+                        onClick = { submitCustomSymbol() },
+                        enabled = canAdd,
+                        modifier = Modifier.height(38.dp),
+                        shape = ContinuousRoundedCornerShape(10.dp),
+                        color = if (canAdd) TypeFreeEmerald else TypeFreeEmerald.copy(alpha = 0.35f)
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = tr("添加", "Add", "新增"),
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }
@@ -2159,12 +3102,15 @@ private fun BatchImportPhrasesDialog(
     onDismiss: () -> Unit,
     onConfirmImport: (String) -> Unit
 ) {
-    val parsedPreview = remember(draftText) {
-        if (draftText.isBlank()) null else PhraseBatchCodec.parseBatchText(draftText)
+    val appLang = LocalAppLanguage.current
+    val mixedPreview = remember(draftText) {
+        if (draftText.isBlank()) null else AndroidDirectCommandImporter.previewMixedBatch(draftText)
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = ContinuousRoundedCornerShape(22.dp),
         title = {
             Text(
                 text = tr("批量导入常用语", "Batch Import Common Phrases", "批次匯入常用語"),
@@ -2212,6 +3158,16 @@ private fun BatchImportPhrasesDialog(
                         Text(
                             text = tr("• 纯文本：每行一条常用语", "• Plain text: one phrase per line", "• 純文字：每行一條常用語"),
                             style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = tr(
+                                "• 直通车：\$cmd(内容,标题)\\t/编码（自动归入直通车，过滤仅桌面命令）",
+                                "• Direct Cmd: \$cmd(body,label)\\t/code (auto-routed; desktop-only skipped)",
+                                "• 直通車：\$cmd(內容,標題)\\t/編碼（自動歸入直通車，過濾僅桌面命令）"
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -2262,19 +3218,12 @@ private fun BatchImportPhrasesDialog(
                     }
                 }
 
-                if (parsedPreview != null) {
+                if (mixedPreview != null) {
                     Text(
-                        text = tr(
-                            "预览：可识别 ${parsedPreview.items.size} 条常用语" +
-                                if (parsedPreview.skippedLines > 0) "（跳过 ${parsedPreview.skippedLines} 行）" else "",
-                            "Preview: ${parsedPreview.items.size} phrase(s) recognized" +
-                                if (parsedPreview.skippedLines > 0) " (${parsedPreview.skippedLines} skipped)" else "",
-                            "預覽：可識別 ${parsedPreview.items.size} 條常用語" +
-                                if (parsedPreview.skippedLines > 0) "（略過 ${parsedPreview.skippedLines} 行）" else ""
-                        ),
+                        text = mixedPreview.formatPreview(appLang),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (parsedPreview.items.isNotEmpty()) TypeFreeEmerald else TypeFreeAmber
+                        color = if (mixedPreview.totalRecognized > 0) TypeFreeEmerald else TypeFreeAmber
                     )
                 }
             }
@@ -2306,6 +3255,8 @@ private fun ExportPhrasesDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = ContinuousRoundedCornerShape(22.dp),
         title = {
             Text(
                 text = tr("导出全部常用语", "Export Common Phrases", "匯出全部常用語"),

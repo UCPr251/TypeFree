@@ -113,6 +113,15 @@ data class KeyGestureProfile(
     fun resolveLongPress(keyChar: Char): KeyGestureBinding? {
         return longPressMap[keyChar.lowercaseChar()]?.takeIf { it.isEnabled }
     }
+
+    fun hasExplicitSwipeUp(keyChar: Char): Boolean =
+        swipeUpMap.containsKey(keyChar.lowercaseChar())
+
+    fun hasExplicitSwipeDown(keyChar: Char): Boolean =
+        swipeDownMap.containsKey(keyChar.lowercaseChar())
+
+    fun hasExplicitLongPress(keyChar: Char): Boolean =
+        longPressMap.containsKey(keyChar.lowercaseChar())
 }
 
 data class T9KeyGestureProfile(
@@ -144,6 +153,11 @@ object KeyGestureConfig {
         'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l',
         'z', 'x', 'c', 'v', 'b', 'n', 'm'
     )
+
+    val BOTTOM_ROW_GESTURE_KEYS: List<Char> = listOf(',', '.')
+
+    fun isSupportedQwertyKey(ch: Char): Boolean =
+        ch in 'a'..'z' || ch in BOTTOM_ROW_GESTURE_KEYS
 
     fun defaultProfile(
         isChinese: Boolean,
@@ -334,6 +348,11 @@ object KeyGestureConfig {
                 diffDown[ch] = d
             }
         }
+        for (ch in BOTTOM_ROW_GESTURE_KEYS) {
+            profile.swipeUpMap[ch]?.let { diffSwipe[ch] = it }
+            profile.longPressMap[ch]?.let { diffLong[ch] = it }
+            profile.swipeDownMap[ch]?.let { diffDown[ch] = it }
+        }
         if (diffSwipe.isEmpty() && diffLong.isEmpty() && diffDown.isEmpty()) return ""
         return toJson(KeyGestureProfile(swipeUpMap = diffSwipe, longPressMap = diffLong, swipeDownMap = diffDown))
     }
@@ -360,13 +379,13 @@ object KeyGestureConfig {
         )
 
         (root["swipeUp"] as? Map<*, *>)?.let { rawMap ->
-            applyParsedMap(rawMap, swipeUp) { it in 'a'..'z' }
+            applyParsedMap(rawMap, swipeUp) { isSupportedQwertyKey(it) }
         }
         (root["longPress"] as? Map<*, *>)?.let { rawMap ->
-            applyParsedMap(rawMap, longPress) { it in 'a'..'z' }
+            applyParsedMap(rawMap, longPress) { isSupportedQwertyKey(it) }
         }
         (root["swipeDown"] as? Map<*, *>)?.let { rawMap ->
-            applyParsedMap(rawMap, swipeDown) { it in 'a'..'z' }
+            applyParsedMap(rawMap, swipeDown) { isSupportedQwertyKey(it) }
         }
 
         return KeyGestureProfile(

@@ -892,15 +892,17 @@ class ContextTriggerDictManager(
 
         private fun parseSingleCmdTarget(expr: String): ContextTriggerTarget? {
             val (rawBody, rawLabel) = DdcmdCompatibilityParser.splitDdcmdArguments(expr) ?: return null
-            val body = DdcmdCompatibilityParser.translateDuoduoTemplateMacros(
-                DdcmdCompatibilityParser.unescapeDdcmd(rawBody).trim()
-            )
-            if (body.isEmpty()) return null
+            val trimmedCheck = DdcmdCompatibilityParser.unescapeDdcmd(rawBody).trim()
+            if (trimmedCheck.isEmpty()) return null
             // Block dangerous shell / run calls inside context-trigger text targets
-            val lower = body.lowercase(Locale.ROOT)
+            val lower = trimmedCheck.lowercase(Locale.ROOT)
             if (lower.startsWith("run(") || lower.startsWith("cmd(") || lower.startsWith("shell(")) {
                 return null
             }
+            val body = DdcmdCompatibilityParser.translateDuoduoTemplateMacros(
+                DdcmdCompatibilityParser.unescapeDdcmdTextTemplate(rawBody)
+            )
+            if (body.isEmpty()) return null
             val label = DdcmdCompatibilityParser.unescapeDdcmd(rawLabel).trim()
             val display = label.ifEmpty {
                 val singleLine = body.replace(Regex("\\s+"), " ").trim()

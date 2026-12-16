@@ -56,6 +56,8 @@ class DesktopAppCompatPolicyTest {
             "feishu.exe",
             "QQ.exe",
             "WeChat.exe",
+            "zcode.exe",
+            "C:\\Users\\dev\\AppData\\Local\\Programs\\ZCode\\ZCode.exe",
             "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
         )
         for (host in chromiumHosts) {
@@ -201,5 +203,14 @@ class DesktopAppCompatPolicyTest {
         val loaded = DesktopAppCompatPolicy.loadFromFileOrDefault(file)
         assertEquals(DesktopHostCategory.IDE_OR_TERMINAL, loaded.resolve("portal.internal.dev").category)
         assertTrue(loaded.isDefaultEnglishHost("portal.internal.dev"))
+    }
+
+    @Test
+    fun zcodeExe_resolvesToChromiumWebviewWithChineseDefault() {
+        val rule = DesktopAppCompatPolicy.default().resolve("zcode.exe")
+        assertEquals(DesktopHostCategory.CHROMIUM_WEBVIEW, rule.category)
+        assertFalse(rule.defaultEnglishMode)
+        assertFalse(rule.allowAutoBackspaceReedit)
+        assertTrue(rule.requireConfirmedPairForDoubleDelete)
     }
 }

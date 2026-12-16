@@ -141,6 +141,34 @@ class Batch2EnhancementsTest {
     }
 
     @Test
+    fun `SnippetTemplateExpander normalizes CRLF and lone CR across templates, clipboard, and cursor splits`() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val fixedMs = LocalDateTime.of(2026, 12, 10, 9, 45).atZone(zone).toInstant().toEpochMilli()
+
+        val multiLine = SnippetTemplateExpander.expand(
+            template = "北京市朝阳区\r\n国贸大厦8楼\r联系人：张三",
+            nowMillis = fixedMs,
+            zoneId = zone
+        )
+        assertEquals("北京市朝阳区\n国贸大厦8楼\n联系人：张三", multiLine.text)
+        assertFalse(multiLine.text.contains('\r'))
+
+        val withClipboardAndCursor = SnippetTemplateExpander.expand(
+            template = "收件信息：\r\n{{clipboard}}\r\n备注：$|（请电话联系）\r\n谢谢",
+            nowMillis = fixedMs,
+            clipboardText = "张三\r\n13800000000\r朝阳区",
+            incognito = false,
+            zoneId = zone
+        )
+        assertFalse(withClipboardAndCursor.text.contains('\r'))
+        assertFalse(withClipboardAndCursor.leftPart.contains('\r'))
+        assertFalse(withClipboardAndCursor.rightPart.contains('\r'))
+        assertEquals("收件信息：\n张三\n13800000000\n朝阳区\n备注：", withClipboardAndCursor.leftPart)
+        assertEquals("（请电话联系）\n谢谢", withClipboardAndCursor.rightPart)
+        assertEquals("收件信息：\n张三\n13800000000\n朝阳区\n备注：（请电话联系）\n谢谢", withClipboardAndCursor.text)
+    }
+
+    @Test
     fun `TypeFreeKeyCoordinator supports inline dynamic snippet mixing and nl lunar date`() {
         val fakePort = object : RimeCoreSessionPort {
             private var buf = ""

@@ -758,4 +758,93 @@ class DirectCommandAndDdcmdTest {
             tmpDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `26_cmd_multiline_text_template_unescapes_crlf_and_preserves_leading_spaces`() {
+        val rawLine = "\$cmd(\u3000\u3000\u3000静夜思·李白\\r\\n床前明月光，疑是地上霜。\\r\\n举头望明月，低头思故乡。\\r\\n,『静夜思』)\tjysi"
+        val parsed = DdcmdCompatibilityParser.parseLine(
+            rawLine = rawLine,
+            defaultScope = CommandScope.SCHEMA_BOUND,
+            boundSchemaId = "flypy"
+        ) as DdcmdParseResult.Accepted
+        val cmd = parsed.command
+        assertEquals("jysi", cmd.code)
+        assertEquals("『静夜思』", cmd.label)
+        assertEquals(DirectCommandActionType.TEXT_TEMPLATE, cmd.actionType)
+        assertEquals(CommandScope.SCHEMA_BOUND, cmd.scope)
+        assertEquals("flypy", cmd.boundSchemaId)
+        val expectedPoem = "\u3000\u3000\u3000静夜思·李白\n床前明月光，疑是地上霜。\n举头望明月，低头思故乡。\n"
+        assertEquals(expectedPoem, cmd.payload)
+        assertFalse("Must not contain CR", cmd.payload.contains('\r'))
+        assertFalse("Must not contain literal \\r\\n", cmd.payload.contains("\\r\\n"))
+
+        // Leading ASCII spaces & escaped literal `\\n` / `\\\n` are preserved accurately
+        val asciiSpaceParsed = DdcmdCompatibilityParser.tryParseCmdPhraseInput(
+            rawWord = "\$cmd(   Line 1\\n  Line 2 with \\\\n literal,缩进示例)",
+            rawCode = "sjxl",
+            defaultScope = CommandScope.SCHEMA_BOUND,
+            boundSchemaId = "flypy"
+        ) as DdcmdParseResult.Accepted
+        assertEquals("   Line 1\n  Line 2 with \\n literal", asciiSpaceParsed.command.payload)
+        assertEquals("sjxl", asciiSpaceParsed.command.code)
+
+        // Full tab-separated paste into Add-Word box auto-extracts code
+        val tabPaste = DdcmdCompatibilityParser.tryParseCmdPhraseInput(
+            rawWord = rawLine,
+            rawCode = "",
+            defaultScope = CommandScope.SCHEMA_BOUND,
+            boundSchemaId = "flypy"
+        ) as DdcmdParseResult.Accepted
+        assertEquals("jysi", tabPaste.command.code)
+        assertEquals(expectedPoem, tabPaste.command.payload)
+
+        // Ordinary phrases return null (stay on standard phrase path)
+        assertEquals(null, DdcmdCompatibilityParser.tryParseCmdPhraseInput("静夜思 李白", "jysi"))
+
+        // Round-trip through UserDirectCommandRegistry YAML preserves leading spaces & real newlines
+        val tmpDir = Files.createTempDirectory("dc_poem_").toFile()
+        try {
+            val reg = UserDirectCommandRegistry(tmpDir)
+            assertTrue(reg.upsert(cmd, persist = true))
+            val reloaded = UserDirectCommandRegistry(tmpDir)
+            val matched = reloaded.matchAlphaDirect("jysi", "flypy", allowAlphaDirectCommands = false)
+            assertEquals(1, matched.size)
+            assertEquals(expectedPoem, matched[0].payload)
+            val cand = reloaded.buildCandidate(matched[0])
+            assertEquals("『静夜思』", cand?.displayText)
+            assertEquals(expectedPoem, cand?.commitText)
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+
+        // ContextTriggerDictManager 5-segment $cmd also unescapes `\r\n` and preserves leading spaces
+        val ctxRule = com.typefree.core.ime.enhancer.ContextTriggerDictManager.tryParseContextTriggerRule(
+            "李白&\$cmd(\u3000\u3000静夜思\\r\\n床前明月光,『静夜思』)&jysi&1&1"
+        )
+        assertEquals("\u3000\u3000静夜思\n床前明月光", ctxRule?.targets?.firstOrNull()?.commitText)
+        assertEquals("『静夜思』", ctxRule?.targets?.firstOrNull()?.displayLabel)
+    }
+
+    @Test
+    fun `27_direct_command_safety_regex_is_android_icu_compatible`() {
+        // Android ART ICU rejects unescaped literal `}` (e.g. `}}` instead of `\}\\}`).
+        // Verify DirectCommandSafety placeholder stripping works and source regexes escape literal `}`.
+        assertTrue(DirectCommandSafety.isSafeHttpUrl("https://example.com/q={{last}}"))
+        assertFalse(DirectCommandSafety.isSafeHttpUrl("https://example.com/q={{last}};rm -rf /"))
+        val srcFile = listOf(
+            File("src/main/kotlin/com/typefree/core/ime/enhancer/UserDirectCommandRegistry.kt"),
+            File("core-oss/src/main/kotlin/com/typefree/core/ime/enhancer/UserDirectCommandRegistry.kt")
+        ).firstOrNull { it.isFile }
+        if (srcFile != null) {
+            val content = srcFile.readText()
+            assertFalse(
+                "TEMPLATE_PLACEHOLDER_REGEX must escape closing braces for Android ICU",
+                content.contains("""Regex("\\{\\{[a-zA-Z0-9_]+}}")""")
+            )
+            assertTrue(
+                "TEMPLATE_PLACEHOLDER_REGEX must use escaped \\}\\}",
+                content.contains("""Regex("\\{\\{[a-zA-Z0-9_]+\\}\\}")""")
+            )
+        }
+    }
 }

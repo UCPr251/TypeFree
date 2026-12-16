@@ -3,8 +3,11 @@ package com.typefree.ime.ime.engine
 import com.typefree.core.ime.coordinator.CommitAction
 import com.typefree.core.ime.coordinator.DirectCommandType
 import com.typefree.core.ime.coordinator.EnhancedCandidate
+import com.typefree.core.ime.enhancer.CommandScope
 import com.typefree.core.ime.enhancer.DirectCommandEngine
+import com.typefree.core.ime.enhancer.DirectCommandSafety
 import com.typefree.core.ime.enhancer.SnippetTemplateExpander
+import com.typefree.core.ime.enhancer.UserDirectCommandRegistry
 import com.typefree.ime.data.SnippetEntry
 import com.typefree.ime.data.SnippetMatcher
 import com.typefree.ime.ime.flypy.FlypyCandidate
@@ -105,10 +108,36 @@ object CandidateMerger {
         overrideCodeHint: String? = null
     ): FlypyCandidate? {
         return when (val action = ec.action) {
-            is CommitAction.OpenUrl,
             is CommitAction.OpenLocalPath,
             is CommitAction.OpenSystemTool,
             is CommitAction.LaunchApp -> null
+            is CommitAction.OpenUrl -> {
+                if (!DirectCommandSafety.isSafeHttpUrl(action.url)) return null
+                FlypyCandidate(
+                    text = ec.commitText.ifEmpty { ec.displayText },
+                    codeHint = overrideCodeHint ?: ec.codeHint,
+                    displayText = ec.displayText.ifEmpty { action.url },
+                    directCommitAction = action
+                )
+            }
+            is CommitAction.EditorAction -> {
+                if (action.editorAction !in AndroidDirectCommandPolicy.MOBILE_SUPPORTED_EDITOR_ACTIONS) return null
+                FlypyCandidate(
+                    text = ec.commitText.ifEmpty { ec.displayText },
+                    codeHint = overrideCodeHint ?: ec.codeHint,
+                    displayText = ec.displayText.ifEmpty { action.editorAction.name },
+                    directCommitAction = action
+                )
+            }
+            is CommitAction.EditorSequence -> {
+                if (!AndroidDirectCommandPolicy.isEditorSequenceMobileSupported(action.sequence)) return null
+                FlypyCandidate(
+                    text = ec.commitText.ifEmpty { ec.displayText },
+                    codeHint = overrideCodeHint ?: ec.codeHint,
+                    displayText = ec.displayText,
+                    directCommitAction = action
+                )
+            }
             is CommitAction.Command -> FlypyCandidate(
                 text = ec.commitText.ifEmpty { ec.displayText },
                 codeHint = overrideCodeHint ?: ec.codeHint,
@@ -484,6 +513,59 @@ object CandidateMerger {
         }
     }
 
+    fun slashUserDirectCommandCandidates(
+        rawCode: String,
+        userCommandRegistry: UserDirectCommandRegistry?,
+        activeSchemaId: String = "",
+        nowMillis: Long = System.currentTimeMillis(),
+        clipboardText: String = "",
+        incognito: Boolean = false,
+        lastCommittedText: String = "",
+        includePrefixHints: Boolean = true
+    ): Pair<List<FlypyCandidate>, List<FlypyCandidate>> {
+        if (userCommandRegistry == null || !rawCode.startsWith("/")) {
+            return emptyList<FlypyCandidate>() to emptyList()
+        }
+        val query = rawCode.removePrefix("/").lowercase(Locale.ROOT)
+        val eligible = userCommandRegistry.allCommands().filter { cmd ->
+            cmd.enabled &&
+                AndroidDirectCommandPolicy.isMobileExecutable(cmd) &&
+                when (cmd.scope) {
+                    CommandScope.SLASH_GLOBAL -> true
+                    CommandScope.SCHEMA_BOUND -> activeSchemaId.isNotBlank() && cmd.boundSchemaId == activeSchemaId
+                    CommandScope.FLYPY_DIRECT -> false
+                }
+        }
+        if (eligible.isEmpty()) return emptyList<FlypyCandidate>() to emptyList()
+
+        fun toCandidate(cmd: com.typefree.core.ime.enhancer.UserDirectCommand): FlypyCandidate? {
+            val ec = userCommandRegistry.buildCandidate(
+                command = cmd,
+                nowMillis = nowMillis,
+                clipboardText = clipboardText,
+                lastCommittedText = lastCommittedText,
+                incognito = incognito,
+                codePrefixHint = "/"
+            ) ?: return null
+            return mapEnhancedToFlypyCandidate(ec)
+        }
+
+        if (query.isEmpty()) {
+            return emptyList<FlypyCandidate>() to eligible.mapNotNull(::toCandidate)
+        }
+        val exact = eligible
+            .filter { matchesSlashCode("/${it.code}", rawCode, exact = true) }
+            .mapNotNull(::toCandidate)
+        val prefix = if (includePrefixHints) {
+            eligible
+                .filter { matchesSlashCode("/${it.code}", rawCode, exact = false) }
+                .mapNotNull(::toCandidate)
+        } else {
+            emptyList()
+        }
+        return exact to prefix
+    }
+
     fun mergeCandidates(
         rawCode: String,
         engineCandidates: List<FlypyCandidate>,
@@ -493,10 +575,21 @@ object CandidateMerger {
         includeBuiltInQuickSymbols: Boolean = false,
         clipboardText: String = "",
         incognito: Boolean = false,
-        reverseLookupMap: Map<String, List<String>> = emptyMap()
+        reverseLookupMap: Map<String, List<String>> = emptyMap(),
+        userCommandRegistry: UserDirectCommandRegistry? = null,
+        activeSchemaId: String = ""
     ): List<FlypyCandidate> {
         if (rawCode.isEmpty()) return engineCandidates
         if (rawCode.startsWith("/")) {
+            fun dedupeKey(item: FlypyCandidate): String {
+                val actionTag = item.directCommitAction?.toString().orEmpty()
+                return if (actionTag.isEmpty()) {
+                    "${item.text}|${item.directCommand?.name.orEmpty()}"
+                } else {
+                    "${item.text}|${item.directCommand?.name.orEmpty()}|$actionTag"
+                }
+            }
+
             if (rawCode == "/") {
                 val builtins = slashBuiltinCandidates(
                     rawCode = rawCode,
@@ -504,6 +597,16 @@ object CandidateMerger {
                     clipboardText = clipboardText,
                     incognito = incognito,
                     reverseLookupMap = reverseLookupMap
+                )
+                val (_, userDirectCommands) = slashUserDirectCommandCandidates(
+                    rawCode = rawCode,
+                    userCommandRegistry = userCommandRegistry,
+                    activeSchemaId = activeSchemaId,
+                    nowMillis = nowMillis,
+                    clipboardText = clipboardText,
+                    incognito = incognito,
+                    lastCommittedText = lastCommittedText,
+                    includePrefixHints = true
                 )
                 val userSnippets = prefixSnippetsForCode(
                     code = "/",
@@ -513,9 +616,18 @@ object CandidateMerger {
                     incognito = incognito,
                     lastCommittedText = lastCommittedText
                 )
-                val seen = builtins.mapTo(HashSet()) { it.text }
-                val dedupUser = userSnippets.filter { it.text.isNotEmpty() && seen.add(it.text) }
-                return builtins + dedupUser
+                val out = ArrayList<FlypyCandidate>(builtins.size + userDirectCommands.size + userSnippets.size)
+                val seen = HashSet<String>()
+                fun addUnique(items: List<FlypyCandidate>) {
+                    for (item in items) {
+                        if (item.text.isEmpty() && item.directCommitAction == null && item.directCommand == null) continue
+                        if (seen.add(dedupeKey(item))) out.add(item)
+                    }
+                }
+                addUnique(builtins)
+                addUnique(userDirectCommands)
+                addUnique(userSnippets)
+                return out
             }
             val exactSnippets = exactSnippetsForCode(
                 code = rawCode,
@@ -534,10 +646,21 @@ object CandidateMerger {
                 incognito = incognito,
                 lastCommittedText = lastCommittedText
             )
+            val (exactDirectCommands, prefixDirectCommands) = slashUserDirectCommandCandidates(
+                rawCode = rawCode,
+                userCommandRegistry = userCommandRegistry,
+                activeSchemaId = activeSchemaId,
+                nowMillis = nowMillis,
+                clipboardText = clipboardText,
+                incognito = incognito,
+                lastCommittedText = lastCommittedText,
+                includePrefixHints = true
+            )
             val query = rawCode.removePrefix("/").lowercase(Locale.ROOT)
             val hasT9Digits = query.any { it in '2'..'9' }
             val isExactBuiltin = hasExactBuiltinSlashMatch(query)
-            val allowBuiltinPrefixHints = !hasT9Digits || (exactSnippets.isEmpty() && prefixSnippets.isEmpty())
+            val allowBuiltinPrefixHints = !hasT9Digits ||
+                (exactSnippets.isEmpty() && prefixSnippets.isEmpty() && exactDirectCommands.isEmpty() && prefixDirectCommands.isEmpty())
             val builtins = slashBuiltinCandidates(
                 rawCode = rawCode,
                 nowMillis = nowMillis,
@@ -546,20 +669,24 @@ object CandidateMerger {
                 reverseLookupMap = reverseLookupMap,
                 includePrefixHints = allowBuiltinPrefixHints
             )
-            val out = ArrayList<FlypyCandidate>(exactSnippets.size + builtins.size + prefixSnippets.size)
+            val out = ArrayList<FlypyCandidate>(
+                exactSnippets.size + exactDirectCommands.size + builtins.size + prefixSnippets.size + prefixDirectCommands.size
+            )
             val seen = HashSet<String>()
             fun addUnique(items: List<FlypyCandidate>) {
                 for (item in items) {
-                    val key = "${item.text}|${item.directCommand?.name.orEmpty()}"
-                    if (seen.add(key)) out.add(item)
+                    if (seen.add(dedupeKey(item))) out.add(item)
                 }
             }
             addUnique(exactSnippets)
+            addUnique(exactDirectCommands)
             if (isExactBuiltin) {
                 addUnique(builtins)
                 addUnique(prefixSnippets)
+                addUnique(prefixDirectCommands)
             } else {
                 addUnique(prefixSnippets)
+                addUnique(prefixDirectCommands)
                 addUnique(builtins)
             }
             return out

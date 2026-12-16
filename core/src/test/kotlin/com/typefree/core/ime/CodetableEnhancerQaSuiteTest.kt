@@ -1060,4 +1060,34 @@ class CodetableEnhancerQaSuiteTest {
         assertEquals("20261213", slashNext.candidates[0].displayText)
         assertEquals("20261213", slashNext.candidates[0].commitText)
     }
+
+    @Test
+    fun `29_semicolon_overlay_surfaces_semicolon_first_for_space_tap_and_double_tap`() {
+        val port = InMemoryTableRimePort(emptyMap())
+        val coord = TypeFreeKeyCoordinator(
+            profile = SchemaProfile.defaultXiaoheFlypy(),
+            rimePort = port
+        )
+
+        // 1. Enter `;` overlay in Chinese punctuation mode -> Candidate #1 is `；`
+        val entered = coord.onCharKey(';') as CoordinatorKeyOutcome.Consumed
+        assertEquals("；", entered.ui.candidates.firstOrNull()?.commitText)
+        assertTrue(entered.ui.candidates.any { it.commitText == "：“" })
+
+        // 2. Space immediately commits `；`
+        val spaceOut = coord.onSpace() as CoordinatorKeyOutcome.Commit
+        assertEquals(CommitAction.PlainText("；"), spaceOut.action)
+
+        // 3. Double-tap `;;` commits `；`
+        coord.onCharKey(';')
+        val doubleOut = coord.onCharKey(';') as CoordinatorKeyOutcome.Commit
+        assertEquals(CommitAction.PlainText("；"), doubleOut.action)
+
+        // 4. ASCII punctuation mode: `;` + Space and `;;` commit half-width `;`
+        port.setOption("ascii_punct", true)
+        val asciiEntered = coord.onCharKey(';') as CoordinatorKeyOutcome.Consumed
+        assertEquals(";", asciiEntered.ui.candidates.firstOrNull()?.commitText)
+        val asciiSpace = coord.onSpace() as CoordinatorKeyOutcome.Commit
+        assertEquals(CommitAction.PlainText(";"), asciiSpace.action)
+    }
 }

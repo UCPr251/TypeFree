@@ -74,6 +74,7 @@ class AndroidCommitExecutor(
     private val connectionProvider: () -> EditorBatchConnection?,
     private val onCopyClipboard: (text: String, toast: String) -> Unit = { _, _ -> },
     private val onDirectCommand: (DirectCommandType) -> Unit = {},
+    private val onOpenUrl: (String) -> Unit = {},
     private val onAutoLearnEligibleCommit: (String) -> Unit = {},
     private val onTextCommitted: (text: String, feedToAutoLearn: Boolean) -> Unit = { _, _ -> },
     private val onUndoExecuted: () -> Unit = {}
@@ -206,7 +207,10 @@ class AndroidCommitExecutor(
                 onDirectCommand(action.commandType)
             }
 
-            is CommitAction.OpenUrl,
+            is CommitAction.OpenUrl -> {
+                onOpenUrl(action.url)
+            }
+
             is CommitAction.OpenLocalPath,
             is CommitAction.OpenSystemTool,
             is CommitAction.LaunchApp -> {
@@ -349,6 +353,7 @@ class AndroidCommitExecutor(
             inputConnectionProvider: () -> InputConnection?,
             onCopyClipboard: (text: String, toast: String) -> Unit = { _, _ -> },
             onDirectCommand: (DirectCommandType) -> Unit = {},
+            onOpenUrl: (String) -> Unit = {},
             onAutoLearnEligibleCommit: (String) -> Unit = {},
             onTextCommitted: (text: String, feedToAutoLearn: Boolean) -> Unit = { _, _ -> },
             onUndoExecuted: () -> Unit = {}
@@ -357,6 +362,7 @@ class AndroidCommitExecutor(
                 connectionProvider = { inputConnectionProvider()?.let(::RealInputConnectionAdapter) },
                 onCopyClipboard = onCopyClipboard,
                 onDirectCommand = onDirectCommand,
+                onOpenUrl = onOpenUrl,
                 onAutoLearnEligibleCommit = onAutoLearnEligibleCommit,
                 onTextCommitted = onTextCommitted,
                 onUndoExecuted = onUndoExecuted

@@ -42,6 +42,9 @@ object SnippetTemplateExpander {
     private val DYNAMIC_DATE_TIME_MARKER_REGEX = Regex("""\{\{(?:date|time|datetime|weekday|lunar)(?:[:_][^{}]*)?\}\}""")
     private val customFormatterCache = ConcurrentHashMap<String, DateTimeFormatter>()
 
+    fun normalizeLineEndings(raw: String): String =
+        if (raw.indexOf('\r') < 0) raw else raw.replace("\r\n", "\n").replace("\r", "\n")
+
     fun hasDynamicDateTimePlaceholder(template: String): Boolean =
         template.contains("{{") && DYNAMIC_DATE_TIME_MARKER_REGEX.containsMatchIn(template)
 
@@ -154,6 +157,9 @@ object SnippetTemplateExpander {
                 expanded = expanded.replace("{{clipboard_or_last}}", safeClipOrLast)
             }
         }
+
+        // Normalize CRLF / lone CR from stored phrases or Windows clipboard before splitting `$|`.
+        expanded = normalizeLineEndings(expanded)
 
         val cursorSplit = findFirstCursorMarker(expanded)
         return if (cursorSplit != null) {

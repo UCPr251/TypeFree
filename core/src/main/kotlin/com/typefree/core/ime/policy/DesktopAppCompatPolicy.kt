@@ -239,6 +239,7 @@ class DesktopAppCompatPolicy private constructor(
             "notion.id",
             "md.obsidian",
             "com.figma.desktop",
+            "com.openai.codex",
             // Windows browsers, Electron & WebView hosts (`hostExeName_`)
             "chrome.exe",
             "msedge.exe",
@@ -262,7 +263,9 @@ class DesktopAppCompatPolicy private constructor(
             "teams.exe",
             "ms-teams.exe",
             "msedgewebview2.exe",
-            "electron.exe"
+            "electron.exe",
+            "codex.exe",
+            "zcode.exe"
         )
 
         private val BUILTIN_CHROMIUM_WEBVIEW_PREFIXES: List<String> = listOf(

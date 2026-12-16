@@ -1,5 +1,6 @@
 package com.typefree.ime.ime.engine
 
+import com.typefree.core.ime.coordinator.CommitAction
 import com.typefree.core.ime.coordinator.DirectCommandType
 import com.typefree.ime.data.SnippetEntry
 import com.typefree.ime.ime.flypy.FlypyCandidate
@@ -45,6 +46,10 @@ sealed interface EngineResult {
 
     data class Command(
         val commandType: DirectCommandType
+    ) : EngineResult
+
+    data class ExecuteCommitAction(
+        val action: CommitAction
     ) : EngineResult
 
     data object Consumed : EngineResult

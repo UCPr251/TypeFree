@@ -1,5 +1,6 @@
 package com.typefree.ime.ime.engine
 
+import com.typefree.core.ime.enhancer.UserDirectCommandRegistry
 import com.typefree.ime.data.DoublePinyinLayout
 import com.typefree.ime.data.InputScheme
 import com.typefree.ime.data.SnippetEntry
@@ -28,7 +29,8 @@ class RimeInputEngine(
     var customSchemaIdProvider: () -> String = { "custom" },
     initialDoublePinyinLayout: DoublePinyinLayout = DoublePinyinLayout.FLYPY,
     var onEnsureSchemaDeployed: ((String) -> Boolean)? = null,
-    var clipboardReader: () -> String = { "" }
+    var clipboardReader: () -> String = { "" },
+    var userDirectCommandRegistry: UserDirectCommandRegistry? = null
 ) : InputEngine {
 
     var inputScheme: InputScheme = initialScheme
@@ -281,6 +283,10 @@ class RimeInputEngine(
             clear()
             return EngineResult.Command(picked.directCommand)
         }
+        if (picked.directCommitAction != null) {
+            clear()
+            return EngineResult.ExecuteCommitAction(picked.directCommitAction)
+        }
         if (!currentRawCode.startsWith(";") && !currentRawCode.startsWith("/")) {
             val prefixCount = CandidateMerger.exactSnippetsForCode(
                 code = currentRawCode,
@@ -409,7 +415,13 @@ class RimeInputEngine(
                     return full
                 }
             }
-            val firstText = prefix + cands.first().text
+            val top = cands.first()
+            if (top.directCommand != null || top.directCommitAction != null) {
+                val raw = prefix + currentRawCode
+                clear()
+                return raw
+            }
+            val firstText = prefix + top.text
             clear()
             lastCommittedText = firstText
             return firstText
@@ -447,7 +459,7 @@ class RimeInputEngine(
         // 0b. Active `/xx` custom snippet mode (accepts `a-z` on 26-key/T9-strip and `2-9` digits on T9)
         if (currentRawCode.startsWith("/")) {
             if (ch in 'a'..'z' || ch in 'A'..'Z' || (isT9Mode && T9PinyinHelper.isT9Digit(ch))) {
-                if (currentRawCode.length < 8) {
+                if (currentRawCode.length < 16) {
                     currentRawCode += ch.lowercaseChar()
                     syncState(nowMillis)
                 }
@@ -539,10 +551,11 @@ class RimeInputEngine(
                     EngineResult.Consumed
                 }
                 currentRawCode == ";" -> {
-                    val semiSecond = _state.value.candidates.getOrNull(1)?.text ?: "；"
+                    // Align with Desktop & Codetable OverlaySymbolController: `;;` commits `；` (not `：`)
+                    val semiCommit = "；"
                     clear()
-                    lastCommittedText = semiSecond
-                    EngineResult.Commit(semiSecond, remainComposing = false)
+                    lastCommittedText = semiCommit
+                    EngineResult.Commit(semiCommit, remainComposing = false)
                 }
                 _state.value.candidates.size >= 2 -> {
                     select(1)
@@ -601,6 +614,9 @@ class RimeInputEngine(
                     if (only.directCommand != null) {
                         clear()
                         EngineResult.Command(only.directCommand)
+                    } else if (only.directCommitAction != null) {
+                        clear()
+                        EngineResult.ExecuteCommitAction(only.directCommitAction)
                     } else {
                         val committed = only.text
                         clear()
@@ -977,6 +993,7 @@ class RimeInputEngine(
                 cursorLeftOffset = follow.cursorLeftOffset
             )
             is EngineResult.Command -> follow
+            is EngineResult.ExecuteCommitAction -> follow
             EngineResult.Consumed, EngineResult.PassThrough -> {
                 if (pushed.isNotEmpty()) {
                     EngineResult.Commit(text = pushed, remainComposing = isComposing)
@@ -1014,7 +1031,9 @@ class RimeInputEngine(
                 nowMillis = nowMillis,
                 includeBuiltInQuickSymbols = currentRawCode.startsWith(";"),
                 clipboardText = safeClipboardText(),
-                incognito = isIncognito
+                incognito = isIncognito,
+                userCommandRegistry = userDirectCommandRegistry,
+                activeSchemaId = resolveSchemaId(inputScheme)
             )
             _state.value = EngineState(
                 preedit = currentRawCode,

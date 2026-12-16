@@ -118,7 +118,8 @@ class DirectCommandEngine(
     val userCommandRegistry: UserDirectCommandRegistry? = null,
     private val allowAlphaDirectProvider: () -> Boolean = DEFAULT_ALLOW_ALPHA_PROVIDER,
     private val lastCommittedTextProvider: () -> String = DEFAULT_LAST_COMMITTED_PROVIDER,
-    private val incognitoStateProvider: () -> Boolean = DEFAULT_INCOGNITO_PROVIDER
+    private val incognitoStateProvider: () -> Boolean = DEFAULT_INCOGNITO_PROVIDER,
+    private val userCommandFilter: (UserDirectCommand) -> Boolean = { true }
 ) {
     internal var boundSchemaIdProvider: (() -> String)? = null
     internal var boundSingleCharModeProvider: (() -> Boolean)? = null
@@ -310,6 +311,13 @@ class DirectCommandEngine(
         if (currentSchemaId() == "flypy" && isXiaoheRootLookupCode(code)) return true
         val reg = userCommandRegistry ?: return false
         return reg.matchAlphaDirect(code, currentSchemaId(), alphaAllowed).isNotEmpty()
+    }
+
+    fun hasUserAlphaDirectPrefix(codePrefix: String, enabled: Boolean = true): Boolean {
+        if (codePrefix.isEmpty()) return false
+        val reg = userCommandRegistry ?: return false
+        val alphaAllowed = enabled && isAlphaDirectAllowed()
+        return reg.hasAlphaDirectPrefix(codePrefix, currentSchemaId(), alphaAllowed)
     }
 
     private fun isXiaoheRootLookupCode(code: String): Boolean {
@@ -508,6 +516,7 @@ class DirectCommandEngine(
                     val incognito = isIncognito()
                     val effectiveOffset = if (code == "orq") dateOffsetDays else 0
                     for (cmd in matchedUserCmds) {
+                        if (!userCommandFilter(cmd)) continue
                         reg.buildCandidate(
                             command = cmd,
                             nowMillis = nowMillis,
@@ -542,6 +551,7 @@ class DirectCommandEngine(
                     val incognito = isIncognito()
                     val effectiveOffset = if (code == "orq") dateOffsetDays else 0
                     for (cmd in matchedUserCmds) {
+                        if (!userCommandFilter(cmd)) continue
                         reg.buildCandidate(
                             command = cmd,
                             nowMillis = nowMillis,
@@ -724,6 +734,7 @@ class DirectCommandEngine(
         val last = currentLastCommittedText()
         val incognito = isIncognito()
         return matched.mapNotNull { cmd ->
+            if (!userCommandFilter(cmd)) return@mapNotNull null
             reg.buildCandidate(
                 command = cmd,
                 nowMillis = nowMillis,

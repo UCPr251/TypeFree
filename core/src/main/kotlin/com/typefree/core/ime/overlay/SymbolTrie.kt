@@ -106,8 +106,6 @@ class SymbolTrie(
                     CommitAction.RepeatLastCommit ->
                         "type: \"repeat_last_commit\"$labelPart"
                     is CommitAction.Command -> when (act.commandType) {
-                        DirectCommandType.OPEN_HELP_ME_WRITE ->
-                            "type: \"open_help_me_write\"$labelPart"
                         DirectCommandType.TRIGGER_DUAL_LOOKUP ->
                             "type: \"dual_lookup\", target: ${quoteYaml(act.payload.ifBlank { "ocul" })}$labelPart"
                         else ->
@@ -135,12 +133,24 @@ class SymbolTrie(
         return cur
     }
 
-    fun collectCandidates(prefix: String, lastCommittedPreview: String = ""): List<EnhancedCandidate> {
+    fun collectCandidates(
+        prefix: String,
+        lastCommittedPreview: String = "",
+        asciiPunct: Boolean = false
+    ): List<EnhancedCandidate> {
         if (prefix.isEmpty()) {
             if (!showAllOnEnter) return emptyList()
-            return orderedEntries
+            val guideOut = if (asciiPunct) doubleTapAsciiCommit else doubleTapCommit
+            val guideCandidate = EnhancedCandidate(
+                displayText = guideOut,
+                commitText = guideOut,
+                codeHint = guideKey.toString(),
+                action = CommitAction.PlainText(guideOut)
+            )
+            val entries = orderedEntries
                 .filter { it.key.length == 1 }
                 .map { toCandidate(it, showKeyHint = true, lastCommittedPreview = lastCommittedPreview) }
+            return listOf(guideCandidate) + entries
         }
         val node = findNode(prefix) ?: return emptyList()
         val out = ArrayList<EnhancedCandidate>(12)
@@ -262,12 +272,6 @@ class SymbolTrie(
                                     displayText = "↻重复",
                                     label = label.ifEmpty { "重复上屏" },
                                     action = CommitAction.RepeatLastCommit
-                                )
-                                "open_help_me_write" -> OverlaySymbolEntry(
-                                    key = key,
-                                    displayText = "✍️帮写",
-                                    label = label.ifEmpty { "AI帮写" },
-                                    action = CommitAction.Command(DirectCommandType.OPEN_HELP_ME_WRITE)
                                 )
                                 "dual_lookup" -> {
                                     val target = props["target"].orEmpty().trim().ifEmpty { "ocul" }

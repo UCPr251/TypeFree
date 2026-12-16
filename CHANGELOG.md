@@ -4,6 +4,20 @@ All notable releases of **TypeFree** are documented here. For binary downloads a
 
 ---
 
+## v4.0.9
+
+- **Settings UI Overhaul, Instant Search, Inline Dual-Edge Resize & 123/Symbol/Emoji Redesign (Shared Open-Source Core & Official Full Edition)**
+  - Overhauled Android settings layout across Keyboard, Voice & AI, API Pipeline, Clipboard & Phrases, Local/Cloud Snapshots, Offline Models, and unified visual Quick Symbols + Gestures, plus global instant Settings Search (Chinese, pinyin initials, and feature keywords).
+  - Added WeChat-style inline dual-edge continuous keyboard height (`85%..125%`, default `108%`) and bottom-lift (`0..64dp`, default `36dp`) resize overlay with fixed outer stage anti-jitter.
+  - Redesigned horizontal and 9-grid `123` number panels with dedicated split Emoji (Emoji + Kaomoji) and categorized Symbol panels, restored regular T9 letter weight, added official `wechat-split-symbol-emoji` layout, customizable spacebar side symbols, dedicated Text-Edit tool panel, inline preedit (QQ compatible), and per-rule toggles for 28 safe full-Pinyin typo corrections.
+- **Desktop-Aligned Mobile Direct Commands & Unified Theme Spec (Shared Core & Full Edition)**
+  - Aligned mobile direct commands with the desktop registry (multiline `$cmd(...)` templates, `ddcmd` editor action sequences, safe URL actions, same-code multi-command preservation, and management UI / batch import detection).
+  - Unified cross-platform `.tftheme.json` / `.tfpack` / `TF2:` spec (`desktop` candidate window extension) and synced the official Bazaar snapshot to 24 themes, 7 layouts, and 6 open-source schemas.
+- **Clock-Skew-Safe Tombstone Incremental Sync (Official Full Edition)**
+  - Upgraded WebDAV and LAN sync with field-level LWW, a content tombstone ledger, local/cloud rolling encrypted snapshots, and clock-skew protection so cross-device deletions stay deleted without stale-peer resurrection.
+
+---
+
 ## v4.0.8
 
 - **T9 Long-Sentence Smoothness, 1,200-Candidate Pagination & T9 Slash Commands (Shared Open-Source Core & Official Full Edition)**

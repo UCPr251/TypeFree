@@ -97,10 +97,132 @@ object DdcmdCompatibilityParser {
         return sb.toString()
     }
 
+    /**
+     * Unescapes Duoduo/Pang `$ddcmd` / `$cmd` text-template escapes in a single forward pass
+     * (preserving intentional leading/trailing full-width `\u3000` and ASCII spaces):
+     * - `\\\` -> `\` (Duoduo 3-backslash literal backslash; protects `\\\n`, `\\\1`)
+     * - `\\` -> `\` (standard double-backslash; protects `\\n`, `\\r\n`)
+     * - `\r\n`, `\n`, `\r` -> real newline `'\n'`
+     * - `\t` -> real tab `'\t'`
+     * - `\1` -> `,`, `\2` -> `(`, `\3` -> `)`
+     *
+     * Kept separate from [unescapeDdcmd] so Windows file paths inside `run(...)` (e.g. `C:\notes\a.txt`)
+     * never corrupt `\n` or `\r` into newlines.
+     */
+    fun unescapeDdcmdTextTemplate(raw: String): String {
+        if (!raw.contains('\\')) return raw
+        val sb = StringBuilder(raw.length)
+        var i = 0
+        while (i < raw.length) {
+            val ch = raw[i]
+            if (ch == '\\') {
+                if (i + 2 < raw.length && raw[i + 1] == '\\' && raw[i + 2] == '\\') {
+                    sb.append('\\')
+                    i += 3
+                    continue
+                }
+                if (i + 1 < raw.length) {
+                    when (raw[i + 1]) {
+                        '\\' -> {
+                            sb.append('\\')
+                            i += 2
+                            continue
+                        }
+                        'r' -> {
+                            sb.append('\n')
+                            if (i + 3 < raw.length && raw[i + 2] == '\\' && raw[i + 3] == 'n') {
+                                i += 4
+                            } else {
+                                i += 2
+                            }
+                            continue
+                        }
+                        'n' -> {
+                            sb.append('\n')
+                            i += 2
+                            continue
+                        }
+                        't' -> {
+                            sb.append('\t')
+                            i += 2
+                            continue
+                        }
+                        '1' -> {
+                            sb.append(',')
+                            i += 2
+                            continue
+                        }
+                        '2' -> {
+                            sb.append('(')
+                            i += 2
+                            continue
+                        }
+                        '3' -> {
+                            sb.append(')')
+                            i += 2
+                            continue
+                        }
+                    }
+                }
+            }
+            sb.append(ch)
+            i++
+        }
+        return sb.toString()
+    }
+
     fun isCmdExpression(expr: String): Boolean {
         val t = expr.trim()
         return (t.startsWith(DDCMD_PREFIX, ignoreCase = true) || t.startsWith(PANG_CMD_PREFIX, ignoreCase = true)) &&
             t.endsWith(")")
+    }
+
+    /**
+     * Detects whether a user's Add-Word input (`rawWord`, optional `rawCode`) is a Duoduo/Pang
+     * `$cmd(...)` or `$ddcmd(...)` directive — either pasted as a full tab-separated line
+     * (`$cmd(...)\tjysi`) into the word box, or split across word + code fields.
+     *
+     * Returns `null` when the input is an ordinary word/phrase (not a `$cmd`/`$ddcmd` expression).
+     */
+    fun tryParseCmdPhraseInput(
+        rawWord: String,
+        rawCode: String = "",
+        defaultScope: CommandScope = CommandScope.SCHEMA_BOUND,
+        boundSchemaId: String? = null
+    ): DdcmdParseResult? {
+        val trimmedWord = rawWord.trim().removePrefix("\uFEFF")
+        val trimmedCode = rawCode.trim()
+        if (trimmedWord.isEmpty()) return null
+
+        val parts = if (trimmedWord.contains('\t')) {
+            trimmedWord.split('\t').map { it.trim() }.filter { it.isNotEmpty() }
+        } else {
+            emptyList()
+        }
+
+        val (cmdExpr, resolvedCode) = when {
+            parts.size >= 2 && isCmdExpression(parts[0]) ->
+                parts[0] to trimmedCode.ifEmpty { parts[1] }
+            parts.size >= 2 && isCmdExpression(parts[1]) ->
+                parts[1] to trimmedCode.ifEmpty { parts[0] }
+            isCmdExpression(trimmedWord) ->
+                trimmedWord to trimmedCode
+            else -> return null
+        }
+
+        if (resolvedCode.isEmpty()) {
+            return DdcmdParseResult.Rejected(
+                rawLine = rawWord,
+                code = "",
+                label = "",
+                reason = "请为 \$cmd / \$ddcmd 规则填写触发编码（或用 Tab 分隔附带编码，例如：\$cmd(...)\\tjysi）"
+            )
+        }
+        return parseLine(
+            rawLine = "$cmdExpr\t$resolvedCode",
+            defaultScope = defaultScope,
+            boundSchemaId = boundSchemaId
+        )
     }
 
     fun parseLines(
@@ -222,10 +344,13 @@ object DdcmdCompatibilityParser {
             return DdcmdParseResult.Rejected(rawLine, cleanCode, label, "文本模板包含危险 Shell 元字符")
         }
 
-        val translatedTemplate = translateDuoduoTemplateMacros(commandBody)
+        // Preserve intentional leading/trailing spaces (both `\u3000` and ASCII spaces) and
+        // unescape literal `\r\n` / `\n` / `\t` for multi-line text templates (`$cmd(　　静夜思\r\n...,『静夜思』)`).
+        val templateBody = unescapeDdcmdTextTemplate(rawCommand)
+        val translatedTemplate = translateDuoduoTemplateMacros(templateBody)
         val cmd = UserDirectCommand(
             code = cleanCode,
-            label = label.ifBlank { translatedTemplate },
+            label = label.ifBlank { translatedTemplate.trim() },
             scope = defaultScope,
             actionType = DirectCommandActionType.TEXT_TEMPLATE,
             payload = translatedTemplate,

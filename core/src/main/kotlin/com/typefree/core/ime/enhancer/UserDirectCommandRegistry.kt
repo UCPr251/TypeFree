@@ -325,7 +325,7 @@ object DirectCommandSafety {
         }
     }
 
-    private val TEMPLATE_PLACEHOLDER_REGEX = Regex("\\{\\{[a-zA-Z0-9_]+}}")
+    private val TEMPLATE_PLACEHOLDER_REGEX = Regex("\\{\\{[a-zA-Z0-9_]+\\}\\}")
 }
 
 /**
@@ -467,6 +467,25 @@ class UserDirectCommandRegistry @JvmOverloads constructor(
         if (cleanCode.isEmpty()) return emptyList()
         return commands.filter { cmd ->
             if (!cmd.enabled || cmd.code != cleanCode) return@filter false
+            when (cmd.scope) {
+                CommandScope.FLYPY_DIRECT -> schemaId == "flypy" || allowAlphaDirectCommands
+                CommandScope.SCHEMA_BOUND -> cmd.boundSchemaId == schemaId
+                CommandScope.SLASH_GLOBAL -> false
+            }
+        }
+    }
+
+    @Synchronized
+    fun hasAlphaDirectPrefix(
+        codePrefix: String,
+        schemaId: String,
+        allowAlphaDirectCommands: Boolean
+    ): Boolean {
+        reloadIfModified()
+        val cleanPrefix = normalizeCode(codePrefix)
+        if (cleanPrefix.isEmpty()) return false
+        return commands.any { cmd ->
+            if (!cmd.enabled || !cmd.code.startsWith(cleanPrefix)) return@any false
             when (cmd.scope) {
                 CommandScope.FLYPY_DIRECT -> schemaId == "flypy" || allowAlphaDirectCommands
                 CommandScope.SCHEMA_BOUND -> cmd.boundSchemaId == schemaId

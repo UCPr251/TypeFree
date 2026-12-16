@@ -15,6 +15,8 @@ import com.typefree.core.ime.enhancer.PhraseSuggestion
 import com.typefree.core.ime.enhancer.PhraseSuggestionTracker
 import com.typefree.core.ime.enhancer.ReverseSplitEngine
 import com.typefree.core.ime.enhancer.ShadowDictManager
+import com.typefree.core.ime.enhancer.ShadowRuleMutationEvent
+import com.typefree.core.ime.enhancer.UserDirectCommandRegistry
 import com.typefree.core.ime.importer.SubDictToggleManager
 import com.typefree.core.ime.overlay.OverlaySymbolController
 import com.typefree.core.ime.overlay.SymbolTrie
@@ -114,14 +116,17 @@ class CodetableEnhancedInputEngine(
     private val onToast: (String) -> Unit = {},
     private val onOpenHelpMeWrite: () -> Unit = {},
     private val onOpenAskAi: () -> Unit = {},
+    private val onOpenQuickAddWord: () -> Unit = {},
     private val onAsyncReloadSchema: ((String) -> Unit)? = null,
+    private val userDirectCommandRegistryOverride: UserDirectCommandRegistry? = null,
     var isActiveEnginePredicate: () -> Boolean = { true },
     var isIncognitoPredicate: () -> Boolean = { false },
     var onSingleCharModeChanged: ((Boolean) -> Unit)? = null,
     var onPhraseSuggestion: ((PhraseSuggestion?) -> Unit)? = null,
     var onUiStateSynced: ((EngineState, Boolean, Set<String>) -> Unit)? = null,
     naturalContinuationLimit: Int = DEFAULT_NATURAL_CONTINUATION_LIMIT,
-    liveContinuationWordFrequencyLookup: ((String) -> Int)? = null
+    liveContinuationWordFrequencyLookup: ((String) -> Int)? = null,
+    private val onShadowRuleMutated: ((ShadowRuleMutationEvent) -> Unit)? = null
 ) : InputEngine {
 
     private val portAdapter = RimeSessionClientPortAdapter(rimeClient)
@@ -165,7 +170,7 @@ class CodetableEnhancedInputEngine(
     }
 
     var shadowDictManager: ShadowDictManager? = schemaDir?.let { dir ->
-        ShadowDictManager(dir, initialProfile.schemaId)
+        ShadowDictManager(dir, initialProfile.schemaId, onShadowRuleMutated)
     }
         private set
 
@@ -173,6 +178,11 @@ class CodetableEnhancedInputEngine(
         ContextTriggerDictManager(dir, initialProfile.schemaId)
     }
         private set
+
+    val userDirectCommandRegistry: UserDirectCommandRegistry? =
+        userDirectCommandRegistryOverride ?: schemaDir?.let { dir ->
+            UserDirectCommandRegistry(dir)
+        }
 
     var coordinator: TypeFreeKeyCoordinator = buildCoordinator(
         profile = resolveEffectiveProfile(initialProfile),
@@ -238,7 +248,9 @@ class CodetableEnhancedInputEngine(
                 asciiPunctStateProvider = { rimeClient.getOption("ascii_punct") },
                 simplificationStateProvider = { rimeClient.getOption("simplification") },
                 activeSchemaIdProvider = { activeProfile.schemaId },
-                singleCharModeStateProvider = { coordinator.singleCharMode }
+                singleCharModeStateProvider = { coordinator.singleCharMode },
+                userCommandRegistry = userDirectCommandRegistry,
+                userCommandFilter = AndroidDirectCommandPolicy::isMobileExecutable
             ),
             applyInitialIsolationOptions = applyIsolation,
             shadowDictManager = shadowDictManager,
@@ -297,12 +309,13 @@ class CodetableEnhancedInputEngine(
         uniqueSingleChar4Codes = buildUniqueSingleChar4Codes(reverseLookupMap)
         knownDictExistenceCache.clear()
         reloadUserDictWordsCache(profile.schemaId)
+        userDirectCommandRegistry?.loadFromDisk()
 
         val effectiveProfile = resolveEffectiveProfile(profile)
         val schemaChanged = profile.schemaId != coordinator.profile.schemaId
         if (schemaChanged && schemaDir != null) {
             val prevSingleChar = coordinator.singleCharMode
-            shadowDictManager = ShadowDictManager(schemaDir, profile.schemaId)
+            shadowDictManager = ShadowDictManager(schemaDir, profile.schemaId, onShadowRuleMutated)
             contextTriggerManager = ContextTriggerDictManager(schemaDir, profile.schemaId)
             phraseSuggestionTracker.resetWindow()
             if (isActiveEnginePredicate()) {
@@ -389,6 +402,7 @@ class CodetableEnhancedInputEngine(
             copy
         }
         coordinator.updateExtraUserWordsByCode(snapshot)
+        userDirectCommandRegistry?.loadFromDisk()
     }
 
     fun addRuntimeUserPhrase(word: String, code: String) {
@@ -409,6 +423,7 @@ class CodetableEnhancedInputEngine(
             copy
         }
         coordinator.updateExtraUserWordsByCode(snapshot)
+        userDirectCommandRegistry?.loadFromDisk()
     }
 
     fun setXiaoheDirectCommandsEnabled(enabled: Boolean) {
@@ -896,7 +911,7 @@ class CodetableEnhancedInputEngine(
                 onToast(if (enabled) "✓ 单字模式已开启 (odz)" else "✓ 单字模式已关闭 (odz)")
             }
             DirectCommandType.OPEN_QUICK_ADD_WORD -> {
-                onToast("请在词库管理中添加自定义词条 (/jc)")
+                onOpenQuickAddWord()
             }
             DirectCommandType.TRIGGER_DUAL_LOOKUP -> {
                 triggerDualLookup()
@@ -904,10 +919,15 @@ class CodetableEnhancedInputEngine(
         }
     }
 
+    fun reloadDirectCommands() {
+        userDirectCommandRegistry?.loadFromDisk()
+    }
+
     fun reloadContextTriggers() {
         contextTriggerManager?.loadFromDisk()
         coordinator.contextTriggerManager = contextTriggerManager
         coordinator.reloadShadowRules()
+        userDirectCommandRegistry?.loadFromDisk()
         reloadUserDictWordsCache(activeProfile.schemaId)
     }
 
