@@ -134,6 +134,41 @@ class AiPipelineEngine(
             .build()
     }
 
+    private fun resolveInstalledSlmTemplateVersion(modelId: String): Int {
+        val rec = localModelRegistry?.snapshot?.value?.records?.get(modelId)
+        return rec?.effectiveTemplateVersion ?: LocalPromptTemplates.PROMPT_TEMPLATE_VERSION_V1
+    }
+
+    private fun buildTurnPersonalSlotSession(
+        settings: AppSettings,
+        incognito: Boolean = false,
+        targetPackage: String = "",
+        targetAppName: String = ""
+    ): com.typefree.core.context.PersonalSlotSession {
+        if (incognito || settings.manualIncognitoMode || settings.snippets.isEmpty()) {
+            return com.typefree.core.context.PersonalSlotSession.EMPTY
+        }
+        val preferredDomain = com.typefree.core.context.PersonalContextBus.inferPreferredDomainFromContext(
+            relationshipXmlOrLabel = "",
+            targetPackageOrAppName = "$targetPackage $targetAppName"
+        )
+        return com.typefree.core.context.PersonalContextBus.buildSession(
+            snippets = settings.snippets.map { it.toRawPersonalSnippetInput() },
+            incognito = false,
+            preferredDomain = preferredDomain
+        )
+    }
+
+    private fun restorePersonalSlotTokens(
+        text: String,
+        slotSession: com.typefree.core.context.PersonalSlotSession?
+    ): String {
+        if (text.isEmpty() || slotSession == null || slotSession.isEmpty || !text.contains('[')) {
+            return text
+        }
+        return slotSession.restorePlaceholders(text)
+    }
+
     private fun currentRegistrySnapshot(): LocalModelRegistrySnapshot {
         return localModelRegistry?.snapshot?.value ?: LocalModelRegistrySnapshot()
     }
@@ -413,6 +448,7 @@ class AiPipelineEngine(
         sttTailWaitMs: Long = 0L,
         attitudeInstruction: String = "",
         editorDraft: String = "",
+        targetPackage: String = "",
         onStageChanged: (PipelineStage) -> Unit = {}
     ): Result<PipelineExecutionResult> = withContext(Dispatchers.IO) {
         val startMs = System.currentTimeMillis()
@@ -423,6 +459,11 @@ class AiPipelineEngine(
         }
         val requiresGenerativeLlm = effectiveIntent != VoiceIntentMode.DICTATE
         val safeContext = if (settings.useSurroundingContext) surroundingBeforeCursor else ""
+        val turnSlotSession = buildTurnPersonalSlotSession(
+            settings = settings,
+            targetPackage = targetPackage,
+            targetAppName = targetAppName
+        )
         val task = effectiveIntent.toAiTask()
         val plan = resolveRoutePlanEnsuringLocalService(task = task, settings = settings)
         val planAsr = plan.asr
@@ -476,6 +517,7 @@ class AiPipelineEngine(
                     sttTailWaitMs = sttTailWaitMs,
                     attitudeInstruction = attitudeInstruction,
                     editorDraft = editorDraft,
+                    targetPackage = targetPackage,
                     startMs = startMs,
                     onStageChanged = onStageChanged
                 )
@@ -625,7 +667,8 @@ class AiPipelineEngine(
                                                 targetAppName = targetAppName,
                                                 dictionary = settings.dictionary,
                                                 surroundingBeforeCursor = chunkContext,
-                                                isChineseLocale = isZh
+                                                isChineseLocale = isZh,
+                                                personalSlotSession = turnSlotSession
                                             )
                                             executeLlmChatWithDiagnostics(
                                                 config = llmCfg,
@@ -655,7 +698,8 @@ class AiPipelineEngine(
                                     voiceInstruction = rawTranscript,
                                     style = activeStyle,
                                     dictionary = settings.dictionary,
-                                    isChineseLocale = isZh
+                                    isChineseLocale = isZh,
+                                    personalSlotSession = turnSlotSession
                                 )
                                 VoiceIntentMode.HELP_ME_WRITE -> PromptBuilder.buildHelpMeWritePrompts(
                                     voiceInstruction = PromptBuilder.combineAttitudeAndVoiceInstruction(
@@ -668,7 +712,8 @@ class AiPipelineEngine(
                                     dictionary = settings.dictionary,
                                     surroundingBeforeCursor = safeContext,
                                     editorDraft = editorDraft,
-                                    isChineseLocale = isZh
+                                    isChineseLocale = isZh,
+                                    personalSlotSession = turnSlotSession
                                 )
                                 VoiceIntentMode.TRANSLATE -> PromptBuilder.buildTranslatePrompts(
                                     rawSpeech = rawTranscript,
@@ -683,7 +728,8 @@ class AiPipelineEngine(
                                     targetAppName = targetAppName,
                                     dictionary = settings.dictionary,
                                     surroundingBeforeCursor = safeContext,
-                                    isChineseLocale = isZh
+                                    isChineseLocale = isZh,
+                                    personalSlotSession = turnSlotSession
                                 )
                             }
                             val streamTap: ((String) -> Unit)? =
@@ -733,7 +779,7 @@ class AiPipelineEngine(
                         throw polishErr
                     }
                     val llmOutcome = llmOutcomeRes.getOrThrow()
-                    val polished = llmOutcome.text
+                    val polished = restorePersonalSlotTokens(llmOutcome.text, turnSlotSession)
                     val llmElapsedMs = (System.currentTimeMillis() - llmStart).coerceAtLeast(0L)
                     val totalPostReleaseMs = (System.currentTimeMillis() - startMs) +
                         if (usedLiveStream) sttTailWaitMs else 0L
@@ -779,7 +825,8 @@ class AiPipelineEngine(
                         surroundingBeforeCursor = safeContext,
                         attitudeInstruction = attitudeInstruction,
                         editorDraft = editorDraft,
-                        isChineseLocale = AppStrings.isChinese(settings.appLanguage)
+                        isChineseLocale = AppStrings.isChinese(settings.appLanguage),
+                        personalSlotSession = turnSlotSession
                     )
                     var encodeElapsedMs = 0L
                     val mmReqStartMs: Long
@@ -821,7 +868,7 @@ class AiPipelineEngine(
                         }
                     }
                     val mmLlmElapsedMs = (System.currentTimeMillis() - mmReqStartMs).coerceAtLeast(1L)
-                    val output = mmOutcome.text
+                    val output = restorePersonalSlotTokens(mmOutcome.text, turnSlotSession)
 
                     if (output.isBlank() || output.contains("[EMPTY_SPEECH]")) {
                         return@withContext Result.failure(IllegalArgumentException("未识别到清晰人声，请重试"))
@@ -870,6 +917,7 @@ class AiPipelineEngine(
         sttTailWaitMs: Long,
         attitudeInstruction: String,
         editorDraft: String,
+        targetPackage: String = "",
         startMs: Long,
         onStageChanged: (PipelineStage) -> Unit
     ): Result<PipelineExecutionResult> {
@@ -1052,6 +1100,7 @@ class AiPipelineEngine(
                             targetAppName = targetAppName,
                             attitudeInstruction = attitudeInstruction,
                             editorDraft = editorDraft,
+                            targetPackage = targetPackage,
                             preferMultimodalFallback = false,
                             callTimeoutMs = if (effectiveIntent == VoiceIntentMode.DICTATE) {
                                 dictatePolishCallTimeoutMs
@@ -1144,6 +1193,7 @@ class AiPipelineEngine(
                     targetAppName = targetAppName,
                     attitudeInstruction = attitudeInstruction,
                     editorDraft = editorDraft,
+                    targetPackage = targetPackage,
                     preferMultimodalFallback = textRoute is TextRoute.CloudMultimodalTextFallback,
                     callTimeoutMs = polishCallTimeoutMs
                 )
@@ -1456,10 +1506,16 @@ class AiPipelineEngine(
         targetAppName: String,
         attitudeInstruction: String,
         editorDraft: String,
+        targetPackage: String = "",
         preferMultimodalFallback: Boolean,
         callTimeoutMs: Long? = null
     ): Result<Pair<ChatCallOutcome, String>> {
         return runCatching {
+            val slotSession = buildTurnPersonalSlotSession(
+                settings = settings,
+                targetPackage = targetPackage,
+                targetAppName = targetAppName
+            )
             val llmCfg = resolveEffectiveLlmConfig(settings)
             val hasCloudLlm = llmCfg.apiKey.isNotBlank() || isLocalEndpoint(llmCfg.baseUrl)
             val useMultimodal = preferMultimodalFallback || !hasCloudLlm
@@ -1478,7 +1534,8 @@ class AiPipelineEngine(
                     targetAppName = targetAppName,
                     settings = settings,
                     attitudeInstruction = attitudeInstruction,
-                    editorDraft = editorDraft
+                    editorDraft = editorDraft,
+                    personalSlotSession = slotSession
                 )
                 val outcome = executeCloudMultimodalTextFallback(
                     settings = settings,
@@ -1486,7 +1543,7 @@ class AiPipelineEngine(
                     usrPrompt = usrPrompt,
                     callTimeoutMs = callTimeoutMs
                 )
-                outcome to mmCfg.model.substringAfterLast('/').ifBlank { "多模态" }
+                outcome.copy(text = restorePersonalSlotTokens(outcome.text, slotSession)) to mmCfg.model.substringAfterLast('/').ifBlank { "多模态" }
             } else {
                 val chunks = if (effectiveIntent == VoiceIntentMode.DICTATE) {
                     splitLongTextForChunkedPolish(rawTranscript, CHUNKED_POLISH_THRESHOLD_CHARS)
@@ -1506,7 +1563,8 @@ class AiPipelineEngine(
                                         targetAppName = targetAppName,
                                         dictionary = settings.dictionary,
                                         surroundingBeforeCursor = chunkContext,
-                                        isChineseLocale = AppStrings.isChinese(settings.appLanguage)
+                                        isChineseLocale = AppStrings.isChinese(settings.appLanguage),
+                                        personalSlotSession = slotSession
                                     )
                                     val streamTap: ((String) -> Unit)? =
                                         if (!EndpointResolver.isGeminiNativeHttpUrl(llmCfg.baseUrl)) ({}) else null
@@ -1544,7 +1602,8 @@ class AiPipelineEngine(
                         targetAppName = targetAppName,
                         settings = settings,
                         attitudeInstruction = attitudeInstruction,
-                        editorDraft = editorDraft
+                        editorDraft = editorDraft,
+                        personalSlotSession = slotSession
                     )
                     val streamTap: ((String) -> Unit)? =
                         if (!EndpointResolver.isGeminiNativeHttpUrl(llmCfg.baseUrl)) ({}) else null
@@ -1556,7 +1615,7 @@ class AiPipelineEngine(
                         callTimeoutMs = callTimeoutMs
                     )
                 }
-                outcome to llmCfg.model.substringAfterLast('/').ifBlank { "LLM" }
+                outcome.copy(text = restorePersonalSlotTokens(outcome.text, slotSession)) to llmCfg.model.substringAfterLast('/').ifBlank { "LLM" }
             }
         }
     }
@@ -1571,7 +1630,8 @@ class AiPipelineEngine(
         targetAppName: String,
         settings: AppSettings,
         attitudeInstruction: String,
-        editorDraft: String
+        editorDraft: String,
+        personalSlotSession: com.typefree.core.context.PersonalSlotSession? = null
     ): Pair<String, String> {
         val isZh = AppStrings.isChinese(settings.appLanguage)
         return when (effectiveIntent) {
@@ -1580,7 +1640,8 @@ class AiPipelineEngine(
                 voiceInstruction = rawTranscript,
                 style = activeStyle,
                 dictionary = settings.dictionary,
-                isChineseLocale = isZh
+                isChineseLocale = isZh,
+                personalSlotSession = personalSlotSession
             )
             VoiceIntentMode.HELP_ME_WRITE -> PromptBuilder.buildHelpMeWritePrompts(
                 voiceInstruction = PromptBuilder.combineAttitudeAndVoiceInstruction(
@@ -1593,7 +1654,8 @@ class AiPipelineEngine(
                 dictionary = settings.dictionary,
                 surroundingBeforeCursor = safeContext,
                 editorDraft = editorDraft,
-                isChineseLocale = isZh
+                isChineseLocale = isZh,
+                personalSlotSession = personalSlotSession
             )
             VoiceIntentMode.TRANSLATE -> PromptBuilder.buildTranslatePrompts(
                 rawSpeech = rawTranscript,
@@ -1608,7 +1670,8 @@ class AiPipelineEngine(
                 targetAppName = targetAppName,
                 dictionary = settings.dictionary,
                 surroundingBeforeCursor = safeContext,
-                isChineseLocale = isZh
+                isChineseLocale = isZh,
+                personalSlotSession = personalSlotSession
             )
         }
     }
@@ -2204,7 +2267,8 @@ class AiPipelineEngine(
         activeStyle: ToneStyle,
         rawOrSelectedText: String,
         explicitInstruction: String? = null,
-        targetAppName: String = ""
+        targetAppName: String = "",
+        targetPackage: String = ""
     ): Result<PipelineExecutionResult> = withContext(Dispatchers.IO) {
         val startMs = System.currentTimeMillis()
         try {
@@ -2276,13 +2340,20 @@ class AiPipelineEngine(
             }
 
             val isZh = AppStrings.isChinese(settings.appLanguage)
+            val transformSlotSession = buildTurnPersonalSlotSession(
+                settings = settings,
+                incognito = plan.clearLocalStateAfterRun,
+                targetPackage = targetPackage,
+                targetAppName = targetAppName
+            )
             val (sysPrompt, usrPrompt) = if (!explicitInstruction.isNullOrBlank()) {
                 PromptBuilder.buildSpeakToEditPrompts(
                     selectedText = rawOrSelectedText,
                     voiceInstruction = explicitInstruction,
                     style = activeStyle,
                     dictionary = settings.dictionary,
-                    isChineseLocale = isZh
+                    isChineseLocale = isZh,
+                    personalSlotSession = transformSlotSession
                 )
             } else {
                 PromptBuilder.buildDictationPrompts(
@@ -2291,7 +2362,8 @@ class AiPipelineEngine(
                     targetAppName = targetAppName,
                     dictionary = settings.dictionary,
                     surroundingBeforeCursor = "",
-                    isChineseLocale = isZh
+                    isChineseLocale = isZh,
+                    personalSlotSession = transformSlotSession
                 )
             }
 
@@ -2373,7 +2445,7 @@ class AiPipelineEngine(
             Result.success(
                 PipelineExecutionResult(
                     rawTranscript = rawOrSelectedText,
-                    finalOutput = output,
+                    finalOutput = restorePersonalSlotTokens(output, transformSlotSession),
                     latencyMs = elapsed,
                     modeSummary = modelLabel,
                     llmLatencyMs = elapsed,
@@ -2402,11 +2474,67 @@ class AiPipelineEngine(
         try {
             val plan = resolveRoutePlan(task = AiTask.ASK_AI_CARD, settings = settings)
             val planText = plan.text
+            if (planText is TextRoute.Local) {
+                val cleanQ = query.trim()
+                val overBudget = LocalDictionaryPostProcessor.exceedsLocalInputBudget(
+                    planText.modelId,
+                    AiTask.ASK_AI_CARD,
+                    cleanQ.length
+                )
+                if (overBudget) {
+                    if (!plan.egressAllowed) {
+                        return@withContext Result.failure(
+                            IllegalStateException("提问过长，超出当前离线模型上限，请精简问题或切换云端模式")
+                        )
+                    }
+                } else {
+                    val tplVer = resolveInstalledSlmTemplateVersion(planText.modelId)
+                    val prompt = LocalPromptTemplates.buildAskAiPrompt(
+                        userQuery = cleanQ,
+                        currentDate = java.time.LocalDate.now().toString(),
+                        templateVersion = tplVer,
+                        preferEnglish = if (AppStrings.isChinese(settings.appLanguage)) null else true
+                    )
+                    val localRes = executeLocalSlmPrompt(
+                        modelId = planText.modelId,
+                        taskName = AiTask.ASK_AI_CARD.name,
+                        prompt = prompt,
+                        temperature = prompt.temperature,
+                        priority = PRIORITY_EDIT_WRITE,
+                        incognito = plan.clearLocalStateAfterRun
+                    )
+                    if (localRes.isSuccess) {
+                        val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                        val cleaned = cleanModelOutput(localRes.getOrThrow().text).trim()
+                        if (cleaned.isNotEmpty()) {
+                            val metrics = formatLocalMetricsSummary(includeSlmMetrics = true)
+                            val slmTag = shortLocalModelLabel(planText.modelId)
+                            return@withContext Result.success(
+                                PipelineExecutionResult(
+                                    rawTranscript = cleanQ,
+                                    finalOutput = cleaned,
+                                    latencyMs = elapsed,
+                                    modeSummary = "问AI · 本机 $slmTag",
+                                    llmLatencyMs = elapsed,
+                                    diagnosticLog = "Local AskAI [$slmTag]: ${elapsed} ms${if (metrics.isNotBlank()) " ($metrics)" else ""}",
+                                    executionSource = ExecutionSource.LOCAL,
+                                    localMetricsSummary = metrics,
+                                    modelName = slmTag
+                                )
+                            )
+                        } else if (!plan.egressAllowed) {
+                            return@withContext Result.failure(IOException("本机模型未返回有效回答"))
+                        }
+                    } else if (!plan.egressAllowed) {
+                        return@withContext Result.failure(localRes.exceptionOrNull()!!)
+                    }
+                }
+            }
             if (!plan.egressAllowed) {
                 val reason = (planText as? TextRoute.Blocked)?.reason
                     ?: RouteBlockReason.OFFLINE_ONLY_UNSUPPORTED_TASK
                 return@withContext Result.failure(
-                    IllegalStateException(routeBlockMessage(reason, "纯离线锁已开启，问AI需要联网"))
+                    IllegalStateException(routeBlockMessage(reason, "纯离线锁已开启：快捷问 AI 离线需启用 4B 模型，或切换联网"))
                 )
             }
             if (planText is TextRoute.Blocked && settings.offlineConfig.mode != OfflineMode.OFF) {
@@ -4360,6 +4488,11 @@ class AiPipelineEngine(
 
             if (isQwenHybrid || isDashScopeHybrid || isSiliconFlowHybrid) {
                 body.addProperty("enable_thinking", enableFlag)
+                if (isQwenHybrid && isLocalEndpoint(lowerUrl)) {
+                    body.add("chat_template_kwargs", JsonObject().apply {
+                        addProperty("enable_thinking", enableFlag)
+                    })
+                }
                 return true
             }
 

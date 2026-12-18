@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/dengxuezhao/TypeFree/releases/latest"><img src="https://img.shields.io/badge/Release-v4.0.9-10B981?style=flat-square&logo=github" alt="Release v4.0.9" /></a>
+  <a href="https://github.com/dengxuezhao/TypeFree/releases/latest"><img src="https://img.shields.io/badge/Release-v4.0.10-10B981?style=flat-square&logo=github" alt="Release v4.0.10" /></a>
   <a href="https://typefree.xuezhao.space/?lang=en"><img src="https://img.shields.io/badge/Website-typefree.xuezhao.space-0EA5E9?style=flat-square" alt="Website" /></a>
   <a href="https://discord.gg/4GwE7Rk4uZ"><img src="https://img.shields.io/badge/Discord-Join_Beta-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Discord" /></a>
   <img src="https://img.shields.io/badge/Local_AI-sherpa--onnx_+_llama.cpp-F59E0B?style=flat-square" alt="Local AI" />
@@ -69,13 +69,13 @@ Most AI voice keyboards lock dictation behind **$10–$15/month subscriptions** 
 - **Phone ↔ Windows / macOS Zero-Server Synergy (Official Full Edition)**: Mutual mTLS LAN encryption with automatic Bluetooth BLE L2CAP fallback — use your phone as a wireless desktop mic, share text/image clipboards, snap-to-desktop OCR, and sync settings end-to-end via WebDAV (`.tfsync`).
 - **Smart English + Power-User CJK Rime Engine & Custom Themes**: Offline Smart English QWERTY (swipe-to-type, auto-correct, bigram predictions) alongside native C++ `librime 1.17.0 + Lua` (Pinyin, T9, 6 Shuangpin layouts, Wubi, Tiger, custom `.zip` schemas) plus synthesized mechanical switch sounds and 2D custom layouts ([`typefree-bazaar`](https://github.com/dengxuezhao/typefree-bazaar)).
 
-### 🆕 What's New in v4.0.9
+### 🆕 What's New in v4.0.10
 
-- **Settings Overhaul, Instant Search, Inline Dual-Edge Resize & Panel Redesign**: Reorganized Android settings with global instant search (English, Chinese & Pinyin initials), WeChat-style inline top/bottom edge keyboard resize (`85%–125%` height + `0–64dp` lift), redesigned `123` / Emoji / Symbol & Text-Edit panels, official WeChat-style split layout, inline preedit (QQ compatible), and 28 per-rule full-Pinyin typo toggles.
-- **Desktop-Aligned Direct Commands & Unified Cross-Platform Themes**: Unified mobile direct commands with desktop `$cmd(...)` / `ddcmd` sequences, extended `.tftheme.json` / `TF2:` with desktop candidate styling, and synced the Bazaar to **24 themes, 7 layouts, and 6 open-source schemas**.
-- **Clock-Skew-Safe Tombstone Sync & Snapshots (Official Full Edition)**: Upgraded WebDAV and LAN sync with field-level LWW, content tombstone deletion ledger, and rolling local/cloud encrypted snapshots.
+- **Custom AI Action Presets, Inline Panel Typing & Federated Lexicons**: Added customizable action capsules, multi-language translation slots, inline keyboard typing inside Help Me Write / Rewrite / Jev Copilot (zero-height-jitter across shape-code & Pinyin schemas), and deterministic micro-typography toggles. Federated keyboard & voice lexicons with `12+6` dynamic cloud recall, `0.8B` context-boosted slot borrowing, automatic promotion after 2 consistent voice edits, and zero-plaintext `PersonalContextBus` phrase slots (with 0ms local switching and strict credential blocking).
+- **Top Bar Refresh, T9 Symbol Ordering & Full Lexicon CRUD**: Updated the idle top bar with borderless icons, dynamic short capsules, and a hide-keyboard button; split Emoji and Symbol into separate entries; fixed `123` numeric panel and top-bar customizer issues. Added customizable T9 side symbol ordering, a compact common-phrase dialog, full lexicon & double-check rule CRUD with instant hot-reload, opt-in two-tier English/Chinese auto-learn, and Xiaohe YinXing comma top-up (`w` + `,`).
+- **Theme v3, Optional Offline Upgrades & Sync Isolation**: Added 5 new built-in themes (including `homing_bars` true blank-legend mode), server-side `hiddenBuiltinThemeIds` soft-retirement, and synced the Bazaar to **25 themes, 7 layouts, and 6 open-source schemas**. Added optional LoRA-only `v5` / `v5.1` offline model upgrades, device-scoped theme/schema isolation across LAN & WebDAV sync, automatic screenshot relay (with Bluetooth compression), and custom-gateway LAN compute borrowing (Official Full Edition).
 
-> Full version history (v2.5.0 – v4.0.9) → **[CHANGELOG.md](CHANGELOG.md)**.
+> Full version history (v2.5.0 – v4.0.10) → **[CHANGELOG.md](CHANGELOG.md)**.
 
 ---
 
@@ -160,7 +160,7 @@ Both APKs share the same signing key so you can switch or upgrade in place witho
 | [🖥️ macOS & Windows Desktop Guide](https://typefree.xuezhao.space/docs/desktop/en/) | Desktop setup, permissions, hotkeys, phone synergy & troubleshooting |
 | [🔌 BYOK & API Setup Guide](docs/api-setup-guide_EN.md) | Gemini Live, Groq, OpenAI, Ollama, DeepSeek & hybrid recipes |
 | [🎨 Theme & Dict Customization](https://typefree.xuezhao.space/docs/custom/en/) | Unified mobile/desktop themes, `.tfpack`, 2D layouts & `.scel` skills |
-| [📝 Full Changelog](CHANGELOG.md) | Complete release history (v2.5.0 – v4.0.9) |
+| [📝 Full Changelog](CHANGELOG.md) | Complete release history (v2.5.0 – v4.0.10) |
 
 <details>
 <summary>💻 Expand Build &amp; Test Commands</summary>

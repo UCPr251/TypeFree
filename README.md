@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/dengxuezhao/TypeFree/releases/latest"><img src="https://img.shields.io/badge/Release-v4.0.9-10B981?style=flat-square&logo=github" alt="Release v4.0.9" /></a>
+  <a href="https://github.com/dengxuezhao/TypeFree/releases/latest"><img src="https://img.shields.io/badge/Release-v4.0.10-10B981?style=flat-square&logo=github" alt="Release v4.0.10" /></a>
   <a href="https://typefree.xuezhao.space/?lang=zh"><img src="https://img.shields.io/badge/Website-typefree.xuezhao.space-0EA5E9?style=flat-square" alt="Website" /></a>
   <a href="https://discord.gg/4GwE7Rk4uZ"><img src="https://img.shields.io/badge/Discord-Join_Community-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Discord" /></a>
   <img src="https://img.shields.io/badge/Local_AI-sherpa--onnx_+_llama.cpp-F59E0B?style=flat-square" alt="Local AI" />
@@ -68,13 +68,13 @@
 - **手机 ↔ 电脑零服务器跨端协同（官方完整版）**：扫码建立 mTLS 局域网加密直连，AP 隔离或无网时自动切蓝牙 BLE L2CAP；支持手机无线语音麦、双向图文剪贴板、拍图 OCR 直传光标、办公单向隔离锁与 WebDAV（`.tfsync`）加密多端同步。
 - **主题与 2D 配列工坊**：5 套 44.1kHz 合成机械轴体音、多层矢量皮肤、2D 自由改键与无损离线二维码分享；配套创作者 CLI 与 AI Skill 已在 [`dengxuezhao/typefree-bazaar`](https://github.com/dengxuezhao/typefree-bazaar) 开源。
 
-### 🆕 v4.0.9 最新动态
+### 🆕 v4.0.10 最新动态
 
-- **设置界面焕新、全局搜索与原位双边无极调键盘**：重构键盘、语音与 AI、API 管线、剪贴板/常用语及离线模型布局，新增顶部全设置即时搜索（支持中文/拼音首字母直达）；新增微信风格原位上下双边拖拽调节键盘高度（`85%~125%`）与垫高（`0~64dp`），以及独立文本编辑面板、重排 123/符号/表情面板、微信风格拆分配列、内嵌编码（兼容 QQ）与 28 条全拼安全纠错逐条开关。
-- **全端对齐直通车与跨端统一皮肤规范**：手机端直通车与桌面端注册表对齐（支持多行 `$cmd(...)`、`ddcmd` 动作序列与安全 URL 跳转），统一手机与 Win/Mac `.tftheme.json` / `TF2:` 桌面候选窗扩展规范，官方集市同步至 **24 套皮肤 / 7 套配列 / 6 套开源方案**。
-- **防误删墓碑增量同步与双标签快照（官方完整版）**：WebDAV 与局域网同步升级为字段级 LWW + 防时钟偏移墓碑账本（Tombstone Ledger），新增本机/云端滚动加密快照一键恢复。
+- **AI 自定义动作胶囊、面板内打字与键语联邦词库**：帮写、改写与军师新增自定义动作胶囊与多语种翻译插槽，支持面板内直接打字提交（兼容形码/音形，零高度跳变）与确定性微排版；键盘与语音个人词库互通，支持云端 `12+6` 双层动态召回、0.8B 上下文借位与纠偏 2 次自动转正；上线 `PersonalContextBus` 常用语零明文脱敏槽位与 0ms 多槽位切换（高危凭据强制屏蔽）。
+- **顶栏图标化、9 键符号栏与全量词库管理**：空闲态顶栏改用无框图标与动态短胶囊，语音右侧新增「收起键盘」按钮，拆分独立「表情 / 符号」入口并修复 123 数字层与定制顶栏异常；新增 9 键左侧符号栏自定义排序与紧凑版常用语弹窗；支持个人词库与双检规则增删改查/热生效、双层自动造词与个人英文词库，并修复小鹤音形逗号顶屏（`w` + `,` -> `我，`）。
+- **主题引擎 v3、离线模型可选升级与跨端同步隔离**：新增 5 套内置皮肤（含 `homing_bars` 真无刻定位横杠）与服务端 `hiddenBuiltinThemeIds` 热下架，官方集市同步至 **25 套皮肤 / 7 套配列 / 6 套开源方案**；已装旧版离线模型新增非侵入式 v5/v5.1 补下升级入口；官方完整版补齐局域网/WebDAV 按终端隔离激活皮肤与方案、截屏自动跨端同步（纯蓝牙自动压缩）及自定义网关跨端算力借用。
 
-> 完整历史版本记录（v2.5.0 – v4.0.9）请见 👉 **[CHANGELOG.md](CHANGELOG.md)**。
+> 完整历史版本记录（v2.5.0 – v4.0.10）请见 👉 **[CHANGELOG.md](CHANGELOG.md)**。
 
 ---
 
@@ -159,7 +159,7 @@ TypeFree 提供两款同签名安装包（可随时直接覆盖切换，不丢�
 | [🖥️ macOS & Windows 桌面端指南](https://typefree.xuezhao.space/docs/desktop/) | 双桌面安装权限、全局快捷键速查、手机互联与排障指南 |
 | [🔌 国内直连 API 配置指南](docs/domestic-api-setup-guide.md) | DeepSeek 单 Key、豆包、百炼千问、硅基流动与离线混搭配置 |
 | [🎨 主题与词库定制示例](https://typefree.xuezhao.space/docs/custom/) | 跨端桌面皮肤规范、`.tfpack`、2D 配列与搜狗 `.scel` 转换指南 |
-| [📝 完整更新日志](CHANGELOG.md) | v2.5.0 – v4.0.9 全部版本变更记录 |
+| [📝 完整更新日志](CHANGELOG.md) | v2.5.0 – v4.0.10 全部版本变更记录 |
 
 <details>
 <summary>💻 展开查看本地源码编译与测试命令</summary>

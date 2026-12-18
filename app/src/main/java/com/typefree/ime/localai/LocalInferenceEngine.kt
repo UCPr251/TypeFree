@@ -310,11 +310,41 @@ data class SlmDownloadSource(
     val loraUrl: String = "",
     val loraMirrorUrls: List<String> = emptyList(),
     val loraSizeBytes: Long = 0L,
-    val loraExpectedSha256: String = ""
+    val loraExpectedSha256: String = "",
+    val merged: Boolean = false,
+    val promptTemplateVersion: Int = 1
 ) {
     val totalSizeBytes: Long
         get() = baseSizeBytes.coerceAtLeast(0L) + loraSizeBytes.coerceAtLeast(0L)
 }
+
+/**
+ * Per-directory manifest (`manifest.json`) guarding against double-LoRA stacking on merged weights
+ * or mismatched adapter/base pairing across app upgrades and manual imports.
+ */
+data class SlmModelManifest(
+    val schemaVersion: Int = 1,
+    val modelId: String = "",
+    val baseFileName: String = "model.gguf",
+    val baseSizeBytes: Long = 0L,
+    val baseSha256: String = "",
+    val loraFileName: String? = null,
+    val loraSizeBytes: Long = 0L,
+    val loraSha256: String? = null,
+    val merged: Boolean = false,
+    val promptTemplateVersion: Int = 1
+) {
+    companion object {
+        const val FILE_NAME: String = "manifest.json"
+    }
+}
+
+data class AsrDownloadSource(
+    val url: String,
+    val mirrorUrls: List<String> = emptyList(),
+    val sizeBytes: Long = 0L,
+    val expectedSha256: String = ""
+)
 
 /**
  * SPI factory registry allowing proprietary Pro flavors to bind a real [LocalSlmEngine]
@@ -332,6 +362,7 @@ object LocalInferenceEngineRegistry {
     private var slmAvailableFlag: Boolean = false
 
     private val slmDownloadSources = java.util.concurrent.ConcurrentHashMap<String, SlmDownloadSource>()
+    private val asrDownloadSources = java.util.concurrent.ConcurrentHashMap<String, AsrDownloadSource>()
 
     val isSlmEngineAvailable: Boolean
         get() = slmAvailableFlag
@@ -355,6 +386,14 @@ object LocalInferenceEngineRegistry {
 
     fun hasDownloadableSlmSource(modelId: String): Boolean = slmDownloadSources.containsKey(modelId)
 
+    fun registerAsrDownloadSource(modelId: String, source: AsrDownloadSource) {
+        if (modelId.isNotBlank() && source.url.isNotBlank()) {
+            asrDownloadSources[modelId] = source
+        }
+    }
+
+    fun getAsrDownloadSource(modelId: String): AsrDownloadSource? = asrDownloadSources[modelId]
+
     fun createAsrEngine(): LocalAsrEngine = asrFactory()
 
     fun createSlmEngine(): LocalSlmEngine = slmFactory()
@@ -364,6 +403,7 @@ object LocalInferenceEngineRegistry {
         slmFactory = { NoOpLocalSlmEngine }
         slmAvailableFlag = false
         slmDownloadSources.clear()
+        asrDownloadSources.clear()
     }
 }
 
@@ -424,16 +464,18 @@ object LocalInferenceEngineBootstrap {
             LocalInferenceEngineRegistry.registerSlmDownloadSource(
                 modelId = OfflineModelCatalog.ID_SLM_CORE_0_8B,
                 source = SlmDownloadSource(
-                    baseUrl = "https://modelscope.cn/models/unsloth/Qwen3.5-0.8B-GGUF/resolve/master/Qwen3.5-0.8B-Q4_K_M.gguf",
+                    baseUrl = "https://modelscope.cn/models/unsloth/Qwen3.5-0.8B-GGUF/resolve/master/Qwen3.5-0.8B-Q5_K_M.gguf",
                     baseMirrorUrls = listOf(
-                        "https://hf-mirror.com/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf",
-                        "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf"
+                        "https://hf-mirror.com/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/Qwen3.5-0.8B-Q5_K_M.gguf",
+                        "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/Qwen3.5-0.8B-Q5_K_M.gguf"
                     ),
-                    baseSizeBytes = 532_517_120L,
-                    baseExpectedSha256 = "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517",
-                    loraUrl = "https://typefree.xuezhao.space/downloads/models/typefree_slm_0_8b_v3-lora.gguf",
+                    baseSizeBytes = 590_057_728L,
+                    baseExpectedSha256 = "c3ef5827b322c4be08a3a26ce424460d8b37daf593356c2cc1f4e40a7ab0581b",
+                    loraUrl = "https://typefree.xuezhao.space/downloads/models/typefree_slm_0_8b_v5-lora.gguf",
                     loraSizeBytes = 12_793_440L,
-                    loraExpectedSha256 = "d4af48a389b25057ad69830142e1275f6ce87aeba861b1560108085e8d94f0cf"
+                    loraExpectedSha256 = "1288ee210894bd23b6259ef80c8f49023166e6daac7d6c223455ec3c163baed7",
+                    merged = false,
+                    promptTemplateVersion = 3
                 )
             )
             LocalAiLog.i("LocalInferenceEngineBootstrap registered baseline 0.8B LlamaCppLocalSlmEngine")

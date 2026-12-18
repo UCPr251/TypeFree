@@ -80,21 +80,27 @@ class HttpResumableModelDownloader(
                 )
             }
 
+            val asrOverride = if (descriptor.slot == LocalModelSlot.ASR) {
+                LocalInferenceEngineRegistry.getAsrDownloadSource(descriptor.id)
+            } else {
+                null
+            }
+
             val candidateUrls = buildValidatedHttpsCandidateUrls(
-                primaryUrl = descriptor.downloadUrl,
-                mirrorUrls = descriptor.mirrorUrls,
+                primaryUrl = asrOverride?.url ?: descriptor.downloadUrl,
+                mirrorUrls = asrOverride?.mirrorUrls ?: descriptor.mirrorUrls,
                 label = descriptor.id
             )
 
             val totalBytes = downloadResumableWithMirrors(
                 candidateUrls = candidateUrls,
                 partFile = partFile,
-                fallbackTotalBytes = descriptor.sizeBytes,
+                fallbackTotalBytes = asrOverride?.sizeBytes?.takeIf { it > 0L } ?: descriptor.sizeBytes,
                 onProgress = onProgress
             )
 
             val actualSha256 = LocalModelRegistry.computeFileSha256(partFile)
-            val expectedSha = descriptor.expectedSha256.trim()
+            val expectedSha = (asrOverride?.expectedSha256?.ifBlank { null } ?: descriptor.expectedSha256).trim()
             if (expectedSha.isNotEmpty() && !actualSha256.equals(expectedSha, ignoreCase = true)) {
                 runCatching { partFile.delete() }
                 throw ModelIntegrityException(
@@ -139,18 +145,43 @@ class HttpResumableModelDownloader(
         }
         val expectedBaseSize = source.baseSizeBytes.takeIf { it > 0L } ?: descriptor.sizeBytes
         val expectedLoraSize = if (hasLora) source.loraSizeBytes.coerceAtLeast(0L) else 0L
-
-        val baseReportedTotal = downloadResumableWithMirrors(
-            candidateUrls = baseUrls,
-            partFile = basePartFile,
-            fallbackTotalBytes = expectedBaseSize,
-            onProgress = { dl, tot ->
-                onProgress(dl, tot + expectedLoraSize)
-            }
-        )
-        val baseActualBytes = basePartFile.length()
-        val baseSha256 = LocalModelRegistry.computeFileSha256(basePartFile)
         val expectedBaseSha = source.baseExpectedSha256.trim()
+
+        val existingInstalledBase = basePartFile.parentFile?.let { File(it, "${descriptor.id}/model.gguf") }
+        var reusedExistingBase = false
+        var precomputedBaseSha = ""
+        if (existingInstalledBase != null &&
+            existingInstalledBase.isFile &&
+            expectedBaseSize > 0L &&
+            existingInstalledBase.length() == expectedBaseSize &&
+            expectedBaseSha.isNotEmpty()
+        ) {
+            val existingSha = runCatching { LocalModelRegistry.computeFileSha256(existingInstalledBase) }.getOrDefault("")
+            if (existingSha.equals(expectedBaseSha, ignoreCase = true)) {
+                runCatching { basePartFile.delete() }
+                basePartFile.parentFile?.mkdirs()
+                existingInstalledBase.copyTo(basePartFile, overwrite = true)
+                reusedExistingBase = true
+                precomputedBaseSha = existingSha
+                onProgress(expectedBaseSize, expectedBaseSize + expectedLoraSize)
+                LocalAiLog.i("Reused verified existing base model.gguf for ${descriptor.id} (${expectedBaseSize} bytes)")
+            }
+        }
+
+        val baseReportedTotal = if (reusedExistingBase) {
+            expectedBaseSize
+        } else {
+            downloadResumableWithMirrors(
+                candidateUrls = baseUrls,
+                partFile = basePartFile,
+                fallbackTotalBytes = expectedBaseSize,
+                onProgress = { dl, tot ->
+                    onProgress(dl, tot + expectedLoraSize)
+                }
+            )
+        }
+        val baseActualBytes = basePartFile.length()
+        val baseSha256 = if (reusedExistingBase) precomputedBaseSha else LocalModelRegistry.computeFileSha256(basePartFile)
         if (expectedBaseSha.isNotEmpty() && !baseSha256.equals(expectedBaseSha, ignoreCase = true)) {
             runCatching { basePartFile.delete() }
             throw ModelIntegrityException(
@@ -456,9 +487,7 @@ class HttpResumableModelDownloader(
                     written += read
 
                     val now = System.currentTimeMillis()
-                    if (now - lastEmitTimeMs >= PROGRESS_THROTTLE_MS ||
-                        written - lastEmitBytes >= PROGRESS_BYTE_STEP
-                    ) {
+                    if (now - lastEmitTimeMs >= 250L) {
                         val displayTotal = maxOf(expectedTotalBytes, written)
                         onProgress(written, displayTotal)
                         lastEmitTimeMs = now

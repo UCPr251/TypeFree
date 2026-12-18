@@ -1489,6 +1489,9 @@ fun OfflineModelsScreen(
                             modelId = model.id
                         )
                         val compat = OfflineModelCatalog.compatibilityFor(model, ramTier)
+                        val hasAsrUpdate = remember(registry, record) {
+                            registry?.hasOfficialUpdateAvailable(model.id) == true
+                        }
 
                         OfflineModelCompactRow(
                             model = model,
@@ -1498,6 +1501,7 @@ fun OfflineModelsScreen(
                             isEffective = isEffective,
                             isBusy = activeOperatingModelId != null,
                             serialExecutionWarning = null,
+                            hasUpdateAvailable = hasAsrUpdate,
                             onDownload = { handleRequestDownload(model) },
                             onCancelDownload = {
                                 ModelDownloadWorker.cancelDownload(context, model.id)
@@ -1680,6 +1684,9 @@ fun OfflineModelsScreen(
 
                             val hasOnlineDownload = model.downloadUrl.isNotBlank() ||
                                 LocalInferenceEngineRegistry.hasDownloadableSlmSource(model.id)
+                            val hasSlmUpdate = remember(registry, record) {
+                                registry?.hasOfficialUpdateAvailable(model.id) == true
+                            }
                             OfflineModelCompactRow(
                                 model = model,
                                 record = record,
@@ -1689,6 +1696,7 @@ fun OfflineModelsScreen(
                                 isBusy = activeOperatingModelId != null,
                                 serialExecutionWarning = serialWarn,
                                 hasOnlineDownload = hasOnlineDownload,
+                                hasUpdateAvailable = hasSlmUpdate,
                                 onDownload = { handleRequestDownload(model) },
                                 onCancelDownload = {
                                     ModelDownloadWorker.cancelDownload(context, model.id)
@@ -1864,6 +1872,7 @@ private fun OfflineModelCompactRow(
     isBusy: Boolean,
     serialExecutionWarning: String?,
     hasOnlineDownload: Boolean = model.downloadUrl.isNotBlank(),
+    hasUpdateAvailable: Boolean = false,
     onDownload: () -> Unit,
     onCancelDownload: (() -> Unit)? = null,
     onImportLocalGguf: (() -> Unit)? = null,
@@ -1900,6 +1909,8 @@ private fun OfflineModelCompactRow(
     val secondaryBadge: Pair<String, Color>? = when {
         isErrorState ->
             tr("异常", "Error", "異常") to TypeFreeRose
+        isInstalled && hasUpdateAvailable ->
+            tr("可升 v5", "v5 Update", "可升 v5") to TypeFreeAmber
         ramCompatibility == RamCompatibility.RISK_INSUFFICIENT ->
             tr("内存风险", "RAM Risk", "記憶體風險") to TypeFreeRose
         ramCompatibility == RamCompatibility.TIGHT ->
@@ -2221,6 +2232,25 @@ private fun OfflineModelCompactRow(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        if (isInstalled && hasUpdateAvailable && hasOnlineDownload) {
+                            TextButton(
+                                onClick = onDownload,
+                                enabled = !isBusy && !isDownloading,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.height(32.dp)
+                            ) {
+                                Text(
+                                    text = if (model.slot == LocalModelSlot.SLM) {
+                                        tr("更新至 v5（仅补下 LoRA）", "Update to v5 (LoRA only)", "更新至 v5（僅補下 LoRA）")
+                                    } else {
+                                        tr("更新至 v5.1 微调版", "Update to v5.1", "更新至 v5.1 微調版")
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TypeFreeAmber
+                                )
+                            }
+                        }
                         if (isInstalled) {
                             TextButton(
                                 onClick = onUninstall,
