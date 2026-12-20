@@ -874,7 +874,7 @@ private fun T9MainPad(
             if (languageKeyAlignment == LanguageKeyAlignment.LEFT_ALIGNED) {
                 T9SymbolEmojiKey(
                     label = "123",
-                    topBadge = "↑☺",
+                    showSwipeUpEmojiHint = true,
                     containerColor = palette.keyCapSecondaryBg,
                     contentColor = palette.keyTextPrimary,
                     onTap = onOpenNumberLayer,
@@ -886,7 +886,7 @@ private fun T9MainPad(
             } else {
                 T9SymbolEmojiKey(
                     label = tr("符号", "Sym", "符號"),
-                    topBadge = "",
+                    showSwipeUpEmojiHint = false,
                     containerColor = palette.keyCapSecondaryBg,
                     contentColor = palette.keyTextPrimary,
                     onTap = onOpenSymbolLayer,
@@ -990,7 +990,7 @@ private fun T9MainPad(
                     )
                     T9SymbolEmojiKey(
                         label = tr("符号", "Sym", "符號"),
-                        topBadge = "",
+                        showSwipeUpEmojiHint = false,
                         containerColor = palette.keyCapSecondaryBg,
                         contentColor = palette.keyTextPrimary,
                         onTap = onOpenSymbolLayer,
@@ -1073,11 +1073,8 @@ private fun T9MainPad(
                         .fillMaxWidth()
                 )
             } else {
-                T9ActionKey(
-                    label = tr("☺ 表情", "☺ Emoji", "☺ 表情"),
-                    containerColor = palette.keyCapSecondaryBg,
-                    contentColor = palette.keyTextPrimary,
-                    fontSizeSp = 13.5f,
+                T9EmojiActionKey(
+                    label = tr("表情", "Emoji", "表情"),
                     onClick = onOpenEmojiPanel,
                     modifier = Modifier
                         .weight(1f)
@@ -1282,7 +1279,7 @@ private fun T9HorizontalNumSymPad(
             )
         }
 
-        // Row 4: 1.35f 返回 + 1.00f 😊 + 1.00f , + 3.95f 空格 + 1.00f . + 1.70f 回车 (total = 10.0f)
+        // Row 4: 1.35f 返回 + 1.00f emoji + 1.00f , + 3.95f 空格 + 1.00f . + 1.70f 回车 (total = 10.0f)
         Row(
             modifier = Modifier
                 .weight(1.04f)
@@ -1290,7 +1287,7 @@ private fun T9HorizontalNumSymPad(
         ) {
             T9SymbolEmojiKey(
                 label = tr("返回", "ABC", "返回"),
-                topBadge = "↑☺",
+                showSwipeUpEmojiHint = true,
                 containerColor = palette.keyCapSecondaryBg,
                 contentColor = palette.keyTextPrimary,
                 onTap = onReturnToMain,
@@ -2270,7 +2267,7 @@ private fun T9BackspaceKey(
 @Composable
 private fun T9SymbolEmojiKey(
     label: String,
-    topBadge: String,
+    showSwipeUpEmojiHint: Boolean,
     containerColor: Color,
     contentColor: Color,
     onTap: () -> Unit,
@@ -2345,18 +2342,13 @@ private fun T9SymbolEmojiKey(
                 .background(if (pressed) palette.capsuleSelectedBg else containerColor)
                 .border(0.6.dp, palette.keyBorder.copy(alpha = 0.7f), RoundedCornerShape(T9_KEY_CORNER))
         ) {
-            if (topBadge.isNotEmpty()) {
-                Text(
-                    text = topBadge,
-                    fontSize = (9.0f * metrics.widthScale).sp,
-                    lineHeight = (10.5f * metrics.widthScale).sp,
-                    fontWeight = FontWeight.Medium,
-                    color = palette.keyTextMuted.copy(alpha = 0.80f),
-                    maxLines = 1,
-                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+            if (showSwipeUpEmojiHint) {
+                KeycapSwipeUpEmojiHint(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 2.5.dp)
+                        .padding(top = 2.5.dp),
+                    arrowFontSp = 9.0f,
+                    iconSizeDp = 10.0f
                 )
             }
             Text(
@@ -2368,7 +2360,59 @@ private fun T9SymbolEmojiKey(
                 style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .offset(y = if (topBadge.isNotEmpty()) 3.5.dp else 0.dp)
+                    .offset(y = if (showSwipeUpEmojiHint) 3.5.dp else 0.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun T9EmojiActionKey(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalTypeFreeKeyboardPalette.current
+    val metrics = LocalKeyboardMetrics.current
+    val keyFeedback = LocalKeyFeedbackTrigger.current
+    val hostView = LocalView.current
+    val interaction = remember { MutableInteractionSource() }
+    LaunchedEffect(interaction) {
+        interaction.interactions.collect { ev ->
+            if (ev is PressInteraction.Press) {
+                keyFeedback.onTouchFeedback(HapticTier.FUNCTION_KEY, hostView, KeySoundType.STANDARD, true)
+            }
+        }
+    }
+    Box(
+        modifier = modifier
+            .padding(horizontal = T9_CELL_PAD, vertical = LocalKeyboardMetrics.current.keyRowVerticalPad)
+            .clip(RoundedCornerShape(T9_KEY_CORNER))
+            .background(palette.keyShadow)
+            .padding(bottom = T9_KEY_RIM)
+            .clip(RoundedCornerShape(T9_KEY_CORNER))
+            .background(palette.keyCapSecondaryBg)
+            .border(0.6.dp, palette.keyBorder.copy(alpha = 0.7f), RoundedCornerShape(T9_KEY_CORNER))
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Icon(
+                imageVector = TypeFreeIcons.EmojiSmile,
+                contentDescription = null,
+                tint = palette.keyTextPrimary,
+                modifier = Modifier.size((15.5f * metrics.keyFontScale).dp)
+            )
+            Text(
+                text = label,
+                fontSize = (13.5f * metrics.keyFontScale).sp,
+                fontWeight = FontWeight.Medium,
+                color = palette.keyTextPrimary,
+                maxLines = 1,
+                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
             )
         }
     }

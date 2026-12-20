@@ -251,4 +251,18 @@ class KeyboardLayoutErgonomicsTest {
         assertTrue(topBarSrc.contains("tr(\"横排数符\", \"Row\", \"橫排數符\")"))
         assertTrue(topBarSrc.contains("tr(\"九宫数字\", \"9-Pad\", \"九宮數字\")"))
     }
+
+    @Test
+    fun `123 key swipe-up emoji hint uses a monochrome vector instead of a color emoji glyph`() {
+        val root = resolveProjectRoot()
+        val qwertySrc = File(root, "app/src/main/java/com/typefree/ime/ime/BuiltInQwertyKeyboard.kt").readText()
+        val t9Src = File(root, "app/src/main/java/com/typefree/ime/ime/BuiltInT9Keyboard.kt").readText()
+        val hintSrc = File(root, "app/src/main/java/com/typefree/ime/ime/KeycapSwipeUpEmojiHint.kt").readText()
+
+        assertFalse("QWERTY 123 key must not paint a color emoji hint", qwertySrc.contains("↑☺") || qwertySrc.contains("😊"))
+        assertFalse("T9 keys must not paint a color emoji hint", t9Src.contains("↑☺") || t9Src.contains("😊") || t9Src.contains("☺ 表情"))
+        assertTrue("Shared keycap hint must render the monochrome EmojiSmile vector", hintSrc.contains("TypeFreeIcons.EmojiSmile"))
+        assertTrue(qwertySrc.contains("KeycapSwipeUpEmojiHint("))
+        assertTrue(t9Src.contains("KeycapSwipeUpEmojiHint("))
+    }
 }

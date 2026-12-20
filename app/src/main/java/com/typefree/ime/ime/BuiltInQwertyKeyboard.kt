@@ -977,7 +977,7 @@ fun BuiltInQwertyKeyboard(
                 ) {
                     QwertySymbolEmojiKey(
                         label = if (isHorizontalSymbolLayer) tr("返回", "ABC", "返回") else "123",
-                        topBadge = "↑☺",
+                        showSwipeUpEmojiHint = true,
                         verticalCellPad = rowVPad,
                         modifier = Modifier
                             .weight(w123)
@@ -2027,7 +2027,7 @@ private fun QwertyFunctionKey(
 @Composable
 private fun QwertySymbolEmojiKey(
     label: String,
-    topBadge: String,
+    showSwipeUpEmojiHint: Boolean,
     verticalCellPad: Dp = KEY_CELL_VPAD_5ROW,
     modifier: Modifier = Modifier,
     onTap: () -> Unit,
@@ -2121,20 +2121,13 @@ private fun QwertySymbolEmojiKey(
             borderColor = palette.keyBorder.copy(alpha = 0.65f),
             shadowColor = palette.keyShadow
         ) {
-            Text(
-                text = topBadge,
-                style = TextStyle(
-                    color = palette.keyTextMuted.copy(alpha = 0.82f),
-                    fontSize = (9.5f * metrics.widthScale).sp,
-                    lineHeight = (11f * metrics.widthScale).sp,
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                maxLines = 1,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 2.dp)
-            )
+            if (showSwipeUpEmojiHint) {
+                KeycapSwipeUpEmojiHint(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 2.dp)
+                )
+            }
             Text(
                 text = label,
                 style = TextStyle(
