@@ -874,6 +874,29 @@ class CandidatePaginationAndBigCharset41448Test {
         assertTrue("Built-in /rq must still appear after same-code user snippet", merged77.drop(1).any { it.text.contains("年") && it.text.contains("月") })
     }
 
+    @Test
+    fun `candidate strip first chip scrolls with the rest and does not ellipsize long words`() {
+        val root = resolveProjectRoot()
+        val stripsSrc = File(root, "app/src/main/java/com/typefree/ime/ime/candidates/CandidateStrips.kt").readText()
+
+        assertFalse(
+            "1st candidate must not be riveted outside the horizontal scroll row",
+            stripsSrc.contains("Primary 1st candidate riveted")
+        )
+        assertFalse(
+            "1st candidate must not keep a hard max width that forces ellipsis",
+            stripsSrc.contains("widthIn(max = (210f * metrics.widthScale).dp)")
+        )
+        assertFalse(
+            "Candidate strip chips must not truncate long words with a character cap",
+            stripsSrc.contains("maxCandChars")
+        )
+        assertTrue(
+            "All candidates, including the 1st, must live inside the shared horizontal scroll row",
+            stripsSrc.contains("candidates.forEachIndexed")
+        )
+    }
+
     private fun resolveProjectRoot(): File {
         var dir = File(System.getProperty("user.dir") ?: ".").absoluteFile
         repeat(6) {

@@ -50,7 +50,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.typefree.ime.data.CandidateFontScale
 import com.typefree.ime.data.InputScheme
 import com.typefree.ime.ime.HapticTier
 import com.typefree.ime.ime.ImeLogic
@@ -401,8 +400,7 @@ fun PredictionCandidateBar(
  * the keyboard's `1.dp` top divider (zero host viewport resize via `contentTopInsets`):
  * - Displays segmented pinyin / Flypy code (`yz`, `wo'men'ming'tian`) in a crisp `22.dp` elevated pill
  *   floating `4.dp` above the keyboard top edge.
- * - Frees the `34.dp` top bar slot inside the keyboard for a spacious, uncramped single-row candidate strip
- *   while keeping Candidate #1 permanently riveted at `X = 12.dp` (`0px` horizontal shift).
+ * - Frees the `34.dp` top bar slot inside the keyboard for a spacious, uncramped single-row candidate strip.
  */
 @Composable
 fun FloatingPreeditCapsule(
@@ -460,9 +458,9 @@ fun FloatingPreeditCapsule(
 /**
  * Spacious single-row `34.dp` Candidate Strip inside the constant `42.dp` top chrome slot
  * (paired with [FloatingPreeditCapsule] floating above the keyboard top edge):
- * - 1st candidate riveted at `X = 12.dp` (never pushed right by long pinyin),
  * - Comfortable `29.dp` pill height with generous vertical breathing room,
- * - Followed by scrollable 2..N candidates, right-side `[▾]` expand sheet button and `[×]` clear button.
+ * - All candidates, including the 1st, share one horizontal scroll row so long words stay fully visible,
+ * - Right-side `[▾]` expand sheet button and `[×]` clear button stay pinned outside the scroll row.
  */
 @Composable
 fun CandidateStrip(
@@ -562,22 +560,8 @@ fun CandidateStrip(
                 modifier = Modifier.weight(1f)
             )
         } else {
-            // 1. Primary 1st candidate riveted at X = 12.dp (0px horizontal shift regardless of pinyin length)
-            val firstCand = candidates.first()
-            CandidateChipItem(
-                index = 0,
-                cand = firstCand,
-                isFirst = true,
-                codetableEnhancerActive = codetableEnhancerActive,
-                isPinned = firstCand.text in pinnedWordsForCurrentCode,
-                onClick = { onSelectCandidate(0) },
-                onPin = { onPinCandidate(firstCand.text) },
-                onUnpin = { onUnpinCandidate(firstCand.text) },
-                onBlock = { onBlockCandidate(firstCand.text) }
-            )
-
-            // 2. Scrollable 2..N candidates (with Pinyin/Double-Pinyin Emoji suggestion pills right after Candidate #2
-            //    so Candidate #1 (Space) and Candidate #2 (`;`) stay at exact muscle-memory positions)
+            // All candidates share one horizontal scroll row. Emoji suggestion pills stay
+            // right after Candidate #2 (or after Candidate #1 when only one candidate exists).
             Row(
                 modifier = Modifier
                     .weight(1f)
@@ -586,41 +570,29 @@ fun CandidateStrip(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                val secondCand = candidates.getOrNull(1)
-                if (secondCand != null) {
+                candidates.forEachIndexed { idx, cand ->
                     CandidateChipItem(
-                        index = 1,
-                        cand = secondCand,
-                        isFirst = false,
-                        codetableEnhancerActive = codetableEnhancerActive,
-                        isPinned = secondCand.text in pinnedWordsForCurrentCode,
-                        onClick = { onSelectCandidate(1) },
-                        onPin = { onPinCandidate(secondCand.text) },
-                        onUnpin = { onUnpinCandidate(secondCand.text) },
-                        onBlock = { onBlockCandidate(secondCand.text) }
-                    )
-                }
-                emojiSuggestions.forEach { glyph ->
-                    if (glyph.isNotBlank()) {
-                        EmojiSuggestionChip(
-                            glyph = glyph,
-                            onClick = { onSelectEmojiSuggestion?.invoke(glyph) }
-                        )
-                    }
-                }
-                candidates.drop(2).forEachIndexed { offsetIdx, cand ->
-                    val actualIdx = offsetIdx + 2
-                    CandidateChipItem(
-                        index = actualIdx,
+                        index = idx,
                         cand = cand,
-                        isFirst = false,
+                        isFirst = idx == 0,
                         codetableEnhancerActive = codetableEnhancerActive,
                         isPinned = cand.text in pinnedWordsForCurrentCode,
-                        onClick = { onSelectCandidate(actualIdx) },
+                        onClick = { onSelectCandidate(idx) },
                         onPin = { onPinCandidate(cand.text) },
                         onUnpin = { onUnpinCandidate(cand.text) },
                         onBlock = { onBlockCandidate(cand.text) }
                     )
+                    val insertEmojiAfterThisChip = idx == 1 || (idx == 0 && candidates.size == 1)
+                    if (insertEmojiAfterThisChip) {
+                        emojiSuggestions.forEach { glyph ->
+                            if (glyph.isNotBlank()) {
+                                EmojiSuggestionChip(
+                                    glyph = glyph,
+                                    onClick = { onSelectEmojiSuggestion?.invoke(glyph) }
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -778,11 +750,6 @@ private fun CandidateChipItem(
     val hostView = LocalView.current
     var menuExpanded by remember { mutableStateOf(false) }
     val longPressEnabled = codetableEnhancerActive && cand.text.isNotBlank() && !cand.text.startsWith("[")
-    val maxCandChars = when (metrics.candidateFontScale) {
-        CandidateFontScale.STANDARD -> 16
-        CandidateFontScale.LARGE -> 12
-        CandidateFontScale.EXTRA_LARGE -> 10
-    }
     val indexFontSp = ((10.8f + metrics.candidateFontScale.level * 0.8f) * metrics.widthScale).sp
     val hintFontSp = ((10.2f + metrics.candidateFontScale.level * 0.8f) * metrics.widthScale).sp
 
@@ -790,7 +757,6 @@ private fun CandidateChipItem(
         Row(
             modifier = Modifier
                 .height(metrics.candidateChipHeight)
-                .then(if (isFirst) Modifier.widthIn(max = (210f * metrics.widthScale).dp) else Modifier)
                 .clip(RoundedCornerShape(8.dp))
                 .background(if (isFirst) palette.capsuleSelectedBg else palette.keyCapBg)
                 .border(
@@ -830,11 +796,7 @@ private fun CandidateChipItem(
                 )
             }
             val rawDisplay = cand.displayText.ifEmpty { cand.text }
-            val visualCandText = if (rawDisplay.length > maxCandChars || rawDisplay.contains('\n')) {
-                rawDisplay.replace('\n', '↵').take(maxCandChars) + "…"
-            } else {
-                rawDisplay
-            }
+            val visualCandText = rawDisplay.replace('\n', '↵')
             Text(
                 text = visualCandText,
                 style = TextStyle(
@@ -845,7 +807,8 @@ private fun CandidateChipItem(
                     platformStyle = PlatformTextStyle(includeFontPadding = false)
                 ),
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Clip,
+                softWrap = false
             )
             if (cand.codeHint.isNotEmpty()) {
                 Text(
