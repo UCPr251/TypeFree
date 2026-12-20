@@ -2454,6 +2454,25 @@ private fun KeyboardSchemeAndLayoutPane(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
 
+            PreferenceSwitchRow(
+                title = tr(
+                    "顶栏常驻显示语音按钮文字标签",
+                    "Always Show Voice Button Text Labels",
+                    "頂欄常駐顯示語音按鈕文字標籤"
+                ),
+                subtitle = tr(
+                    "关闭时语音仅显示白色背景黑色线条的麦克风图标，轻点切语音、按住仍可就地听写",
+                    "When off, Voice shows a clean microphone icon on a light key surface; tap still opens Voice and hold still dictates",
+                    "關閉時語音僅顯示白色背景黑色線條的麥克風圖示，輕點切語音、按住仍可就地聽寫"
+                ),
+                checked = settings.topBarShowVoiceTextLabels,
+                onCheckedChange = { enabled ->
+                    repository.updateSettings { it.copy(topBarShowVoiceTextLabels = enabled) }
+                }
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+
             // 4. 英文辅助与算式
             PreferenceSwitchRow(
                 title = tr("英文句首与 I 自动大写", "English Smart Auto-Cap", "英文句首與 I 自動大寫"),

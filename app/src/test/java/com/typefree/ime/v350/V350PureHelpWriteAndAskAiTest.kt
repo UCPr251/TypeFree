@@ -479,4 +479,45 @@ class V350PureHelpWriteAndAskAiTest {
         val askAiPanel = File(root, "app/src/main/java/com/typefree/ime/ime/panels/AskAiCardPanel.kt")
         assertTrue("AskAiCardPanel.kt must exist", askAiPanel.exists() && askAiPanel.length() > 0)
     }
+
+    @Test
+    fun topBarVoiceTextLabelToggle_defaultsToIconOnlyAndWiresSettingsUi() {
+        assertFalse(
+            "Voice labels should default off so the top bar matches icon-only AI buttons",
+            AppSettings().topBarShowVoiceTextLabels
+        )
+        assertFalse(AppSettings().withResetTopBarCustomization().topBarShowVoiceTextLabels)
+
+        val root = resolveProjectRoot()
+        val studioSrc = File(root, "app/src/main/java/com/typefree/ime/ui/screens/KeyboardStudioScreen.kt").readText()
+        val topBarSrc = File(root, "app/src/main/java/com/typefree/ime/ime/chrome/TypeFreeTopBar.kt").readText()
+        val repoSrc = File(root, "app/src/main/java/com/typefree/ime/data/AppRepository.kt").readText()
+        val backupSrc = File(root, "app/src/main/java/com/typefree/ime/ui/screens/ApiConfigBackupHelper.kt").readText()
+
+        assertTrue(studioSrc.contains("topBarShowVoiceTextLabels"))
+        assertTrue(studioSrc.contains("顶栏常驻显示语音按钮文字标签"))
+        assertTrue(topBarSrc.contains("settings.topBarShowVoiceTextLabels"))
+        assertTrue(topBarSrc.contains("compactIconOnly"))
+        assertTrue(repoSrc.contains("topBarShowVoiceTextLabels"))
+        assertTrue(backupSrc.contains("topBarShowVoiceTextLabels"))
+
+        val publicStore = InMemoryKeyValueStore()
+        publicStore.putString(AppRepository.KEY_SETTINGS, """{"pipelineMode":"DUAL_STAGE"}""")
+        val repo = AppRepository(
+            appContext = null,
+            publicStore = publicStore,
+            secretVault = SecretVault(InMemoryKeyValueStore(), JvmAesGcmCipher())
+        )
+        assertFalse(
+            "Legacy settings without the voice-label key must hydrate to icon-only",
+            repo.settings.value.topBarShowVoiceTextLabels
+        )
+        repo.updateSettings { it.copy(topBarShowVoiceTextLabels = true) }
+        val reloaded = AppRepository(
+            appContext = null,
+            publicStore = publicStore,
+            secretVault = SecretVault(InMemoryKeyValueStore(), JvmAesGcmCipher())
+        )
+        assertTrue(reloaded.settings.value.topBarShowVoiceTextLabels)
+    }
 }

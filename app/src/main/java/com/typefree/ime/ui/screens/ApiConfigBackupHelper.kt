@@ -106,6 +106,7 @@ object ApiConfigBackupHelper {
         "topBarShowWritePill",
         "topBarShowHideKeyboard",
         "topBarShowAiTextLabels",
+        "topBarShowVoiceTextLabels",
         "customKeyGesturesJson",
         "customT9KeyGesturesJson",
         "clipboardHidePinnedInAll",
@@ -1291,6 +1292,8 @@ object ApiConfigBackupHelper {
                     ?: existingSettings.topBarShowHideKeyboard,
                 topBarShowAiTextLabels = rootObj.optBoolean("topBarShowAiTextLabels")
                     ?: existingSettings.topBarShowAiTextLabels,
+                topBarShowVoiceTextLabels = rootObj.optBoolean("topBarShowVoiceTextLabels")
+                    ?: existingSettings.topBarShowVoiceTextLabels,
                 inlinePreeditEnabled = rootObj.optBoolean("inlinePreeditEnabled")
                     ?: existingSettings.inlinePreeditEnabled,
                 qwertySpaceLeftCnSymbol = rootObj.optString("qwertySpaceLeftCnSymbol")

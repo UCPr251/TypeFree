@@ -666,7 +666,8 @@ class AppRepository(
                 topBarLeftToolsCsv = (parsed.topBarLeftToolsCsv ?: TopBarToolIds.DEFAULT_LEFT_CSV).trim().ifBlank { TopBarToolIds.DEFAULT_LEFT_CSV },
                 topBarShowWritePill = if (raw.contains("\"topBarShowWritePill\"")) parsed.topBarShowWritePill else true,
                 topBarShowHideKeyboard = if (raw.contains("\"topBarShowHideKeyboard\"")) parsed.topBarShowHideKeyboard else true,
-                topBarShowAiTextLabels = if (raw.contains("\"topBarShowAiTextLabels\"")) parsed.topBarShowAiTextLabels else false
+                topBarShowAiTextLabels = if (raw.contains("\"topBarShowAiTextLabels\"")) parsed.topBarShowAiTextLabels else false,
+                topBarShowVoiceTextLabels = if (raw.contains("\"topBarShowVoiceTextLabels\"")) parsed.topBarShowVoiceTextLabels else false
             )
             val hydrated = secretVault.hydrateSettingsWithSecrets(preliminary)
             if (SecretVault.containsPlaintextSecrets(preliminary) || !migratedV340CompactLift || !migratedXiaoheScheme || !migratedV409CommaTopUp) {

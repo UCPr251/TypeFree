@@ -1063,6 +1063,7 @@ data class AppSettings(
     val topBarShowWritePill: Boolean = true,
     val topBarShowHideKeyboard: Boolean = true,
     val topBarShowAiTextLabels: Boolean = false,
+    val topBarShowVoiceTextLabels: Boolean = false,
     val clipboardBottomSymbols: List<String>? = null,
     val t9LeftRailSymbols: List<String>? = null,
     val nineGridLeftRailSymbols: List<String>? = null,
@@ -1194,7 +1195,8 @@ data class AppSettings(
         topBarLeftToolsCsv = TopBarToolIds.DEFAULT_LEFT_CSV,
         topBarShowWritePill = true,
         topBarShowHideKeyboard = true,
-        topBarShowAiTextLabels = false
+        topBarShowAiTextLabels = false,
+        topBarShowVoiceTextLabels = false
     )
     /**
      * Resolves effective continuous portrait key-area height scale (`0.85f..1.25f`).

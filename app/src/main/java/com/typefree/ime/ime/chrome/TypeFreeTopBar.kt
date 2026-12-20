@@ -441,13 +441,15 @@ fun TypeFreeTopBar(
     val askAiText = AppStrings.pick(appLang, "问AI", "Ask AI", "問AI")
     val voiceIdleText = AppStrings.pick(appLang, "语音", "Voice", "語音")
 
+    val preferIconOnlyVoice = !settings.topBarShowVoiceTextLabels
     val (measuredAskAiDp, measuredPenDp, measuredVoiceDp) = remember(
         textMeasurer,
         density,
         isEnUi,
         askAiText,
         slotState.voicePenLabel,
-        voiceIdleText
+        voiceIdleText,
+        preferIconOnlyVoice
     ) {
         val style = TextStyle(fontSize = pillFontSp, fontWeight = FontWeight.Bold)
         fun measurePillDp(label: String, hPadEachDp: Float, iconDp: Float, gapDp: Float): Float {
@@ -462,7 +464,7 @@ fun TypeFreeTopBar(
         Triple(
             measurePillDp(askAiText, hPad, 13.5f, gap),
             measurePillDp(slotState.voicePenLabel, hPad, 13.5f, gap),
-            measurePillDp(voiceIdleText, voicePad, 14f, 3.5f)
+            if (preferIconOnlyVoice) 34f else measurePillDp(voiceIdleText, voicePad, 14f, 3.5f)
         )
     }
 
@@ -475,6 +477,7 @@ fun TypeFreeTopBar(
         val effectiveShowClip = slotState.showClipboardButton && (TopBarToolIds.CLIPBOARD in leftTools)
         val effectiveShowPen = slotState.showVoicePenPill && settings.topBarShowWritePill
         val preferIconOnlyAi = !settings.topBarShowAiTextLabels
+        val preferIconOnlyVoiceButton = !settings.topBarShowVoiceTextLabels
         val showHideBtn = settings.topBarShowHideKeyboard
 
         if (uiState.isToolPanelOpen && (uiState.isToolPanelTextEditExpanded || uiState.isToolPanelHeightExpanded)) {
@@ -532,6 +535,7 @@ fun TypeFreeTopBar(
                 ) {
                     QwertyTopBarHoldVoiceCapsule(
                         isRecordingInPlace = uiState.voicePhase is VoicePhase.Recording,
+                        compactIconOnly = preferIconOnlyVoiceButton,
                         onTapSwitchToVoice = { onSelectTabMode(KeyboardTabMode.VOICE) },
                         onStartVoiceDictation = onStartVoiceDictation,
                         onStopVoiceDictation = onStopVoiceDictation
@@ -1020,6 +1024,7 @@ fun TypeFreeTopBar(
                 }
                 QwertyTopBarHoldVoiceCapsule(
                     isRecordingInPlace = uiState.voicePhase is VoicePhase.Recording,
+                    compactIconOnly = preferIconOnlyVoiceButton,
                     onTapSwitchToVoice = { onSelectTabMode(KeyboardTabMode.VOICE) },
                     onStartVoiceDictation = onStartVoiceDictation,
                     onStopVoiceDictation = onStopVoiceDictation
@@ -1322,6 +1327,7 @@ fun TopBarAskAiPill(
 @Composable
 private fun QwertyTopBarHoldVoiceCapsule(
     isRecordingInPlace: Boolean,
+    compactIconOnly: Boolean = false,
     onTapSwitchToVoice: () -> Unit,
     onStartVoiceDictation: () -> Unit,
     onStopVoiceDictation: () -> Unit
@@ -1335,62 +1341,86 @@ private fun QwertyTopBarHoldVoiceCapsule(
     var isHoldingMic by remember { mutableStateOf(false) }
 
     val activeHighlight = isHoldingMic || isRecordingInPlace
-    val bgColor = if (activeHighlight) palette.panelAccentSolid else palette.primaryMicSolid
-    val fgColor = if (activeHighlight) Color.White else palette.onPrimaryMic
+    val labeledBgColor = if (activeHighlight) palette.panelAccentSolid else palette.primaryMicSolid
+    val labeledFgColor = if (activeHighlight) Color.White else palette.onPrimaryMic
+    val iconOnlyBgColor = if (activeHighlight) palette.primaryMicSolid else Color.Transparent
+    val iconOnlyFgColor = if (activeHighlight) palette.onPrimaryMic else palette.keyTextPrimary
+    val voiceContentDescription = tr("轻点切语音 / 按住说上屏", "Tap for Voice / Hold to dictate", "輕點切語音 / 按住說上屏")
+    val holdGestureModifier = Modifier.pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            down.consume()
+            var holdTriggered = false
+            val holdJob: Job = scope.launch {
+                delay(ImeLogic.TOP_BAR_VOICE_HOLD_MS)
+                holdTriggered = true
+                isHoldingMic = true
+                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                currentOnStart()
+            }
+            try {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id }
+                        ?: event.changes.firstOrNull()
+                        ?: break
+                    if (!change.pressed) {
+                        change.consume()
+                        break
+                    }
+                }
+            } finally {
+                holdJob.cancel()
+                isHoldingMic = false
+            }
+            if (holdTriggered) {
+                currentOnStop()
+            } else {
+                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                currentOnTap()
+            }
+        }
+    }
+
+    if (compactIconOnly) {
+        Box(
+            modifier = Modifier
+                .width(34.dp)
+                .height(32.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(iconOnlyBgColor)
+                .then(holdGestureModifier),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = TypeFreeIcons.Mic,
+                contentDescription = voiceContentDescription,
+                tint = iconOnlyFgColor,
+                modifier = Modifier.size(20.5.dp)
+            )
+        }
+        return
+    }
 
     Row(
         modifier = Modifier
             .height(29.dp)
             .clip(RoundedCornerShape(14.5.dp))
-            .background(bgColor)
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    down.consume()
-                    var holdTriggered = false
-                    val holdJob: Job = scope.launch {
-                        delay(ImeLogic.TOP_BAR_VOICE_HOLD_MS)
-                        holdTriggered = true
-                        isHoldingMic = true
-                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                        currentOnStart()
-                    }
-                    try {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id }
-                                ?: event.changes.firstOrNull()
-                                ?: break
-                            if (!change.pressed) {
-                                change.consume()
-                                break
-                            }
-                        }
-                    } finally {
-                        holdJob.cancel()
-                        isHoldingMic = false
-                    }
-                    if (holdTriggered) {
-                        currentOnStop()
-                    } else {
-                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                        currentOnTap()
-                    }
-                }
-            }
+            .background(labeledBgColor)
+            .then(holdGestureModifier)
             .padding(horizontal = if (LocalAppLanguage.current == AppLang.EN) 8.dp else 9.5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.5.dp)
     ) {
         Icon(
             imageVector = TypeFreeIcons.Mic,
-            contentDescription = tr("轻点切语音 / 按住说上屏", "Tap for Voice / Hold to dictate", "輕點切語音 / 按住說上屏"),
-            tint = fgColor,
+            contentDescription = voiceContentDescription,
+            tint = labeledFgColor,
             modifier = Modifier.size(14.dp)
         )
         Text(
             text = if (activeHighlight) tr("松手上屏", "Release", "放開上屏") else tr("语音", "Voice", "語音"),
-            color = fgColor,
+            color = labeledFgColor,
             fontSize = if (LocalAppLanguage.current == AppLang.EN) 10.5.sp else 11.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1
