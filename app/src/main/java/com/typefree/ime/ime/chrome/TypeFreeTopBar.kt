@@ -124,6 +124,15 @@ data class QwertyTopBarLayoutPlan(
  *    hold `>= 220ms` dictates in-place).
  */
 object TopBarSlotPolicy {
+    const val TOP_BAR_ICON_CLUSTER_GAP_DP = 2f
+
+    fun qwertyRightClusterGapDp(): Float = TOP_BAR_ICON_CLUSTER_GAP_DP
+
+    fun qwertyHideKeyboardLeadingGapDp(showHideKeyboard: Boolean): Float {
+        if (!showHideKeyboard) return 0f
+        return TOP_BAR_ICON_CLUSTER_GAP_DP
+    }
+
     fun resolveLeftSlots(
         activeTab: KeyboardTabMode,
         isComposing: Boolean,
@@ -237,7 +246,7 @@ object TopBarSlotPolicy {
         val compactIconSlot = if (preferIconOnlyAiButtons) (34f + 2f) else (28f + pillGap)
 
         val voiceWidth = measuredVoiceFullDp ?: 60f
-        val hideKeyboardWidth = if (showHideKeyboardButton) (34f + 8f) else 0f // 34dp touch target + 8dp anti-mis-tap gap
+        val hideKeyboardWidth = if (showHideKeyboardButton) (34f + TOP_BAR_ICON_CLUSTER_GAP_DP) else 0f // 34dp touch target + compact adjacent gap
         val fullPenSlot = (measuredPenFullDp ?: if (isEn) 54f else 52f) + pillGap
         val fullAskAiSlot = (measuredAskAiFullDp ?: if (isEn) 58f else 54f) + pillGap
         val smallIconSlot = if (preferIconOnlyAiButtons) 35f else 30f
@@ -641,7 +650,7 @@ fun TypeFreeTopBar(
         Row(
             modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
+            horizontalArrangement = Arrangement.spacedBy(TopBarSlotPolicy.TOP_BAR_ICON_CLUSTER_GAP_DP.dp)
         ) {
             TopBarToolPanelButton(
                 isOpen = uiState.isToolPanelOpen,
@@ -1002,7 +1011,7 @@ fun TypeFreeTopBar(
         if (isQwertyRightCluster && qwertyPlan != null) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                horizontalArrangement = Arrangement.spacedBy(TopBarSlotPolicy.TOP_BAR_ICON_CLUSTER_GAP_DP.dp)
             ) {
                 if (qwertyPlan.showRightAskAi) {
                     TopBarAskAiPill(
@@ -1019,9 +1028,6 @@ fun TypeFreeTopBar(
                         onClick = onOpenHelpMeWrite
                     )
                 }
-                if (qwertyPlan.showRightAskAi || qwertyPlan.showRightVoicePen) {
-                    Spacer(modifier = Modifier.width(2.dp))
-                }
                 QwertyTopBarHoldVoiceCapsule(
                     isRecordingInPlace = uiState.voicePhase is VoicePhase.Recording,
                     compactIconOnly = preferIconOnlyVoiceButton,
@@ -1030,8 +1036,6 @@ fun TypeFreeTopBar(
                     onStopVoiceDictation = onStopVoiceDictation
                 )
                 if (showHideBtn) {
-                    // 8dp anti-mis-tap spacing (3dp row spacing + 5dp spacer) between hold-voice capsule and Hide Keyboard
-                    Spacer(modifier = Modifier.width(5.dp))
                     TopBarHideKeyboardButton(
                         onClick = { onAction(ImeUiAction.HideKeyboard) }
                     )

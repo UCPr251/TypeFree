@@ -520,4 +520,27 @@ class V350PureHelpWriteAndAskAiTest {
         )
         assertTrue(reloaded.settings.value.topBarShowVoiceTextLabels)
     }
+
+    @Test
+    fun topBar_rightClusterAdjacentGapsAlwaysMatchLeftIconSpacing() {
+        assertEquals(
+            "Right-cluster adjacent gaps should always match the compact 2.dp left-icon gap",
+            2f,
+            TopBarSlotPolicy.qwertyRightClusterGapDp()
+        )
+        assertEquals(
+            "Hide Keyboard should keep the same compact 2.dp gap regardless of AI/Voice text labels",
+            2f,
+            TopBarSlotPolicy.qwertyHideKeyboardLeadingGapDp(showHideKeyboard = true)
+        )
+        val topBarSrc = File(resolveProjectRoot(), "app/src/main/java/com/typefree/ime/ime/chrome/TypeFreeTopBar.kt").readText()
+        assertTrue(
+            "QWERTY right cluster should use the shared compact icon gap",
+            topBarSrc.contains("Arrangement.spacedBy(TopBarSlotPolicy.TOP_BAR_ICON_CLUSTER_GAP_DP.dp)")
+        )
+        assertFalse(
+            "Right cluster should no longer insert the old labeled-mode extra spacers",
+            topBarSrc.contains("extraHideSpacerDp") || topBarSrc.contains("extraAiToVoiceSpacerDp")
+        )
+    }
 }
