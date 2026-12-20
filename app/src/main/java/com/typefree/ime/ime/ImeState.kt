@@ -1130,6 +1130,12 @@ object ImeLogic {
         return 1
     }
 
+    const val NO_SPEECH_ERROR_AUTO_DISMISS_MS = 3000L
+
+    fun shouldAutoDismissNoSpeechError(errorMessage: String): Boolean {
+        return errorMessage.contains("未检测到清晰说话声")
+    }
+
     /**
      * Classifies an error string into actionable [VoicePhase.Error] flags.
      */
@@ -1149,7 +1155,7 @@ object ImeLogic {
             cleanMsg.contains("(403)")
         val isTooShort = cleanMsg.contains("说话时间太短") ||
             cleanMsg.contains("录音时间太短") ||
-            cleanMsg.contains("未检测到清晰说话声")
+            shouldAutoDismissNoSpeechError(cleanMsg)
         return VoicePhase.Error(
             message = cleanMsg,
             canRetryAudio = hasCachedAudio && !needsMic && !isTooShort,

@@ -45,6 +45,7 @@ class VoiceController(
     private var streamingPreviewJob: Job? = null
     private var handsFreeSilenceJob: Job? = null
     private var toastDismissJob: Job? = null
+    private var noSpeechErrorDismissJob: Job? = null
     private var lastSessionMicInitMs: Long = 0L
     private var lastSessionRecStartNano: Long = 0L
     private var lastSessionFirstPartialMs: Long = 0L
@@ -449,6 +450,8 @@ class VoiceController(
 
         host.tryAutoLearnFromRecentEdit()
         toastDismissJob?.cancel()
+        noSpeechErrorDismissJob?.cancel()
+        noSpeechErrorDismissJob = null
 
         val defaultTranslateLang = host.repository.settings.value.activeTranslateTarget
         host.stateFlow.update {
@@ -955,6 +958,7 @@ class VoiceController(
                                 liveWriteStatus = LiveWriteUiStatus.INACTIVE
                             )
                         }
+                        scheduleNoSpeechErrorAutoDismiss()
                         return@launch
                     }
 
@@ -1537,12 +1541,29 @@ class VoiceController(
     }
 
     fun dismissErrorBanner() {
+        noSpeechErrorDismissJob?.cancel()
+        noSpeechErrorDismissJob = null
         host.performKeyFeedback(strong = false)
         host.stateFlow.update {
             if (it.voicePhase is VoicePhase.Error) {
                 it.copy(voicePhase = VoicePhase.Idle)
             } else {
                 it
+            }
+        }
+    }
+
+    private fun scheduleNoSpeechErrorAutoDismiss() {
+        noSpeechErrorDismissJob?.cancel()
+        noSpeechErrorDismissJob = host.scope.launch {
+            delay(ImeLogic.NO_SPEECH_ERROR_AUTO_DISMISS_MS)
+            host.stateFlow.update { curr ->
+                val phase = curr.voicePhase
+                if (phase is VoicePhase.Error && ImeLogic.shouldAutoDismissNoSpeechError(phase.message)) {
+                    curr.copy(voicePhase = VoicePhase.Idle)
+                } else {
+                    curr
+                }
             }
         }
     }

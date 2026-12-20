@@ -349,6 +349,20 @@ class ImeLogicTest {
     }
 
     @Test
+    fun noSpeechVoiceError_autoDismissesAfterThreeSeconds() {
+        assertEquals(3000L, ImeLogic.NO_SPEECH_ERROR_AUTO_DISMISS_MS)
+        assertTrue(ImeLogic.shouldAutoDismissNoSpeechError("未检测到清晰说话声，请靠近麦克风重试 · E:VAD_SILENT #abcd"))
+        assertFalse(ImeLogic.shouldAutoDismissNoSpeechError("尚未授予麦克风录音权限，请先授权后使用"))
+        assertFalse(ImeLogic.shouldAutoDismissNoSpeechError("请先在「API 配置」中填写 STT API Key"))
+
+        val root = java.io.File(System.getProperty("user.dir") ?: ".")
+        val projectRoot = if (java.io.File(root, "app/src/main").exists()) root else root.parentFile
+        val voiceSrc = java.io.File(projectRoot, "app/src/main/java/com/typefree/ime/ime/VoiceController.kt").readText()
+        assertTrue(voiceSrc.contains("scheduleNoSpeechErrorAutoDismiss"))
+        assertTrue(voiceSrc.contains("NO_SPEECH_ERROR_AUTO_DISMISS_MS"))
+    }
+
+    @Test
     fun normalizePcm16Le_boostsQuietVoiceIgnoresEdgeClicksAndLeavesSilenceUntouched() {
         fun shortsToLeBytes(samples: ShortArray): ByteArray {
             val buf = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
