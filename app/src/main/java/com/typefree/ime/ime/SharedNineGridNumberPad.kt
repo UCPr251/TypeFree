@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -793,6 +794,12 @@ private fun NineGridBackspaceKey(
                     tint = palette.keyTextPrimary,
                     modifier = Modifier
                         .align(Alignment.Center)
+                        .offset(
+                            x = ImeLogic.backspaceIconOffsetXDp(
+                                hasSwipeUpBadge = !swipeUpBadge.isNullOrEmpty(),
+                                hasSwipeDownBadge = !swipeDownBadge.isNullOrEmpty()
+                            ).dp
+                        )
                         .size(19.dp)
                 )
             }

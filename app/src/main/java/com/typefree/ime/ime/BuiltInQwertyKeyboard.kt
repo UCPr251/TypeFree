@@ -2359,6 +2359,12 @@ private fun QwertyRepeatingBackspaceKey(
                 tint = palette.keyTextPrimary,
                 modifier = Modifier
                     .align(Alignment.Center)
+                    .offset(
+                        x = ImeLogic.backspaceIconOffsetXDp(
+                            hasSwipeUpBadge = swipeUpBadge.isNotEmpty(),
+                            hasSwipeDownBadge = swipeDownBadge.isNotEmpty()
+                        ).dp
+                    )
                     .size(19.dp)
             )
         }

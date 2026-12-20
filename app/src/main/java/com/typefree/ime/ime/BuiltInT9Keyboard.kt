@@ -2258,7 +2258,14 @@ private fun T9BackspaceKey(
                 imageVector = TypeFreeIcons.Backspace,
                 contentDescription = "删除",
                 tint = palette.keyTextPrimary,
-                modifier = Modifier.size(19.dp)
+                modifier = Modifier
+                    .offset(
+                        x = ImeLogic.backspaceIconOffsetXDp(
+                            hasSwipeUpBadge = swipeUpBadge.isNotEmpty(),
+                            hasSwipeDownBadge = swipeDownBadge.isNotEmpty()
+                        ).dp
+                    )
+                    .size(19.dp)
             )
         }
     }

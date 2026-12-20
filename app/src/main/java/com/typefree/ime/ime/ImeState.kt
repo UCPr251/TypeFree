@@ -1042,6 +1042,16 @@ object ImeLogic {
     }
 
     /**
+     * Optical X offset for the Backspace glyph. Corner badges sit on the right, so a centered
+     * icon crowds 「清」/「撤」; shift left when those badges are visible.
+     */
+    fun backspaceIconOffsetXDp(hasSwipeUpBadge: Boolean, hasSwipeDownBadge: Boolean): Float = when {
+        hasSwipeUpBadge && hasSwipeDownBadge -> -3.5f
+        hasSwipeUpBadge || hasSwipeDownBadge -> -2f
+        else -> 0f
+    }
+
+    /**
      * Classifies vertical swipe gestures on Backspace keys:
      * - Requires strict vertical dominance (`|dy| > |dx|`) so sideways thumb drift never misfires.
      * - `dy <= -thresholdPx` -> [BackspaceVerticalSwipe.SWIPE_UP] (Clear All or Undo)

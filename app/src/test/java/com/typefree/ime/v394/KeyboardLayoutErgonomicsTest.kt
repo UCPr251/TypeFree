@@ -265,4 +265,23 @@ class KeyboardLayoutErgonomicsTest {
         assertTrue(qwertySrc.contains("KeycapSwipeUpEmojiHint("))
         assertTrue(t9Src.contains("KeycapSwipeUpEmojiHint("))
     }
+
+    @Test
+    fun `backspace icon shifts left when corner badges would crowd the right edge`() {
+        assertEquals(0f, com.typefree.ime.ime.ImeLogic.backspaceIconOffsetXDp(hasSwipeUpBadge = false, hasSwipeDownBadge = false))
+        assertEquals(-2f, com.typefree.ime.ime.ImeLogic.backspaceIconOffsetXDp(hasSwipeUpBadge = true, hasSwipeDownBadge = false))
+        assertEquals(
+            "Clear + Undo badges on the right need a stronger left shift",
+            -3.5f,
+            com.typefree.ime.ime.ImeLogic.backspaceIconOffsetXDp(hasSwipeUpBadge = true, hasSwipeDownBadge = true)
+        )
+
+        val root = resolveProjectRoot()
+        val qwertySrc = File(root, "app/src/main/java/com/typefree/ime/ime/BuiltInQwertyKeyboard.kt").readText()
+        val t9Src = File(root, "app/src/main/java/com/typefree/ime/ime/BuiltInT9Keyboard.kt").readText()
+        val nineSrc = File(root, "app/src/main/java/com/typefree/ime/ime/SharedNineGridNumberPad.kt").readText()
+        assertTrue(qwertySrc.contains("ImeLogic.backspaceIconOffsetXDp"))
+        assertTrue(t9Src.contains("ImeLogic.backspaceIconOffsetXDp"))
+        assertTrue(nineSrc.contains("ImeLogic.backspaceIconOffsetXDp"))
+    }
 }
