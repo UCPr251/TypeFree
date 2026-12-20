@@ -997,6 +997,7 @@ data class AppSettings(
     val clipboardEnabled: Boolean = true,
     val clipboardQuickPasteSuggestion: Boolean = true,
     val pauseMediaWhileRecording: Boolean = true,
+    val voiceTapAutoListenEnabled: Boolean = false,
     val whisperModeEnabled: Boolean = false,
     val equalEqualAskAiEnabled: Boolean = true,
     val keyboardHeightLevel: Int = 1, // -2..+2，默认 1 = 偏高 108%（对齐 KeyboardMetrics.DEFAULT_LEVEL）

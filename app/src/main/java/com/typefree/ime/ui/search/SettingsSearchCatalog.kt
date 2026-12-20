@@ -1050,6 +1050,27 @@ object SettingsSearchCatalog {
             )
         ),
         SettingsSearchEntry(
+            id = "voice_tap_auto_listen",
+            titleZh = "语音转文本自动聆听",
+            titleEn = "Auto-Listen for Speech-to-Text",
+            titleTw = "語音轉文本自動聆聽",
+            subtitleZh = "打字切换语音转文本时自动开始聆听",
+            subtitleEn = "Start listening when switching from typing to speech-to-text",
+            subtitleTw = "打字切換語音轉文本時自動開始聆聽",
+            breadcrumbZh = "语音与 AI › 语音与热词",
+            breadcrumbEn = "Voice & AI › Voice & Hotwords",
+            breadcrumbTw = "語音與 AI › 語音與熱詞",
+            keywords = listOf(
+                "自动聆听", "语音转文本", "打字切换", "自动录音", "免提",
+                "auto listen", "speech to text", "auto record", "hands free"
+            ),
+            target = SettingsSearchTarget(
+                tab = AppDestinations.TAB_VOICE_AI,
+                voiceAiSubTab = AppDestinations.SUBTAB_VOICE_MAIN,
+                anchorId = SettingAnchorId.VOICE_TAP_AUTO_LISTEN
+            )
+        ),
+        SettingsSearchEntry(
             id = "voice_whisper_mode",
             titleZh = "轻声高灵敏收音（耳语模式）",
             titleEn = "Whisper High-Sensitivity Mode",

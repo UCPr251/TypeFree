@@ -1412,6 +1412,21 @@ private fun AppearanceAndPreferencesPane(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
 
                 PreferenceSwitchRow(
+                    title = tr("🎙️ 语音转文本自动聆听", "🎙️ Auto-Listen for Speech-to-Text", "🎙️ 語音轉文本自動聆聽"),
+                    subtitle = tr(
+                        "打字切换语音转文本时自动开始聆听",
+                        "Start listening when switching from typing to speech-to-text",
+                        "打字切換語音轉文本時自動開始聆聽"
+                    ),
+                    checked = settings.voiceTapAutoListenEnabled,
+                    onCheckedChange = { enabled ->
+                        repository.updateSettings { it.copy(voiceTapAutoListenEnabled = enabled) }
+                    }
+                )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
+
+                PreferenceSwitchRow(
                     title = tr("🤫 轻声高灵敏收音", "🤫 Whisper High-Gain Mode", "🤫 輕聲高靈敏收音"),
                     subtitle = tr(
                         "适合安静环境下贴近麦克风轻声说话，语音面板也可切换",

@@ -1365,6 +1365,19 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
                 isTextEditSelectionMode = false
             )
         }
+
+        if (prevMode == KeyboardTabMode.QWERTY && mode == KeyboardTabMode.VOICE) {
+            maybeStartVoiceTapAutoListen()
+        }
+    }
+
+    private fun maybeStartVoiceTapAutoListen() {
+        val state = _imeState.value
+        if (!repository.settings.value.voiceTapAutoListenEnabled) return
+        if (state.tabMode != KeyboardTabMode.VOICE) return
+        if (ImeLogic.isPasswordEditorInputType(state.currentInputType)) return
+        if (state.voicePhase is VoicePhase.Recording || state.voicePhase is VoicePhase.Processing) return
+        voiceController.startHandsFreeDictation()
     }
 
     fun retryLastAudio() {

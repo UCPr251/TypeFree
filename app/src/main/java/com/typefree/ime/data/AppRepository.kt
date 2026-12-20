@@ -186,6 +186,11 @@ class AppRepository(
             } else {
                 true
             }
+            val resolvedVoiceTapAutoListen = if (raw.contains("\"voiceTapAutoListenEnabled\"")) {
+                parsed.voiceTapAutoListenEnabled
+            } else {
+                false
+            }
             val resolvedWhisperMode = if (raw.contains("\"whisperModeEnabled\"")) {
                 parsed.whisperModeEnabled
             } else {
@@ -576,6 +581,7 @@ class AppRepository(
                 clipboardEnabled = resolvedClipboardEnabled,
                 clipboardQuickPasteSuggestion = resolvedClipboardQuickSuggestion,
                 pauseMediaWhileRecording = resolvedPauseMedia,
+                voiceTapAutoListenEnabled = resolvedVoiceTapAutoListen,
                 whisperModeEnabled = resolvedWhisperMode,
                 equalEqualAskAiEnabled = resolvedEqualAskAi,
                 keyboardHeightLevel = resolvedKeyboardHeightLevel,

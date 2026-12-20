@@ -543,4 +543,55 @@ class V350PureHelpWriteAndAskAiTest {
             topBarSrc.contains("extraHideSpacerDp") || topBarSrc.contains("extraAiToVoiceSpacerDp")
         )
     }
+
+    @Test
+    fun voiceTapAutoListen_defaultsOffAndStartsHandsFreeWhenEnteringVoice() {
+        assertFalse(AppSettings().voiceTapAutoListenEnabled)
+
+        val root = resolveProjectRoot()
+        val studioSrc = File(root, "app/src/main/java/com/typefree/ime/ui/screens/VoiceAiStudioScreen.kt").readText()
+        val serviceSrc = File(root, "app/src/main/java/com/typefree/ime/ime/TypeFreeInputMethodService.kt").readText()
+        val controllerSrc = File(root, "app/src/main/java/com/typefree/ime/ime/VoiceController.kt").readText()
+        val repoSrc = File(root, "app/src/main/java/com/typefree/ime/data/AppRepository.kt").readText()
+        val backupSrc = File(root, "app/src/main/java/com/typefree/ime/ui/screens/ApiConfigBackupHelper.kt").readText()
+
+        assertTrue(studioSrc.contains("voiceTapAutoListenEnabled"))
+        assertTrue(studioSrc.contains("语音转文本自动聆听"))
+        assertTrue(studioSrc.contains("打字切换语音转文本时自动开始聆听"))
+        assertFalse(studioSrc.contains("点击顶栏语音后自动开始聆听"))
+        assertTrue(controllerSrc.contains("fun startHandsFreeDictation"))
+        assertTrue(serviceSrc.contains("voiceTapAutoListenEnabled"))
+        assertTrue(serviceSrc.contains("maybeStartVoiceTapAutoListen"))
+        assertTrue(serviceSrc.contains("startHandsFreeDictation"))
+        assertTrue(
+            "Auto-listen must fire only when switching from typing to speech-to-text",
+            serviceSrc.contains("prevMode == KeyboardTabMode.QWERTY && mode == KeyboardTabMode.VOICE")
+        )
+        assertEquals(
+            "IME reopen / translate-to-voice must not auto-start listening",
+            2,
+            Regex("maybeStartVoiceTapAutoListen").findAll(serviceSrc).count()
+        )
+        assertTrue(repoSrc.contains("voiceTapAutoListenEnabled"))
+        assertTrue(backupSrc.contains("voiceTapAutoListenEnabled"))
+
+        val publicStore = InMemoryKeyValueStore()
+        publicStore.putString(AppRepository.KEY_SETTINGS, """{"pipelineMode":"DUAL_STAGE"}""")
+        val repo = AppRepository(
+            appContext = null,
+            publicStore = publicStore,
+            secretVault = SecretVault(InMemoryKeyValueStore(), JvmAesGcmCipher())
+        )
+        assertFalse(
+            "Legacy settings without the auto-listen key must stay off",
+            repo.settings.value.voiceTapAutoListenEnabled
+        )
+        repo.updateSettings { it.copy(voiceTapAutoListenEnabled = true) }
+        val reloaded = AppRepository(
+            appContext = null,
+            publicStore = publicStore,
+            secretVault = SecretVault(InMemoryKeyValueStore(), JvmAesGcmCipher())
+        )
+        assertTrue(reloaded.settings.value.voiceTapAutoListenEnabled)
+    }
 }

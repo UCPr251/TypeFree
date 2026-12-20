@@ -107,6 +107,7 @@ object ApiConfigBackupHelper {
         "topBarShowHideKeyboard",
         "topBarShowAiTextLabels",
         "topBarShowVoiceTextLabels",
+        "voiceTapAutoListenEnabled",
         "customKeyGesturesJson",
         "customT9KeyGesturesJson",
         "clipboardHidePinnedInAll",
@@ -1141,6 +1142,8 @@ object ApiConfigBackupHelper {
                 snippets = mergedSnippets,
                 pauseMediaWhileRecording = rootObj.optBoolean("pauseMediaWhileRecording")
                     ?: existingSettings.pauseMediaWhileRecording,
+                voiceTapAutoListenEnabled = rootObj.optBoolean("voiceTapAutoListenEnabled")
+                    ?: existingSettings.voiceTapAutoListenEnabled,
                 whisperModeEnabled = rootObj.optBoolean("whisperModeEnabled")
                     ?: existingSettings.whisperModeEnabled,
                 equalEqualAskAiEnabled = rootObj.optBoolean("equalEqualAskAiEnabled")

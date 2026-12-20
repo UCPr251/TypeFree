@@ -99,6 +99,7 @@ enum class SettingAnchorId {
     // Voice & AI -> Voice & Hotwords (5)
     VOICE_LIVE_WRITE,
     VOICE_PAUSE_MEDIA,
+    VOICE_TAP_AUTO_LISTEN,
     VOICE_WHISPER_MODE,
     VOICE_SURROUNDING_CONTEXT,
     VOICE_HOTWORDS,

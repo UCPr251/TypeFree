@@ -665,6 +665,17 @@ class VoiceController(
         activeStreamingSession = null
     }
 
+    fun startHandsFreeDictation() {
+        handleMicPressDown(VoiceIntentMode.DICTATE)
+        val phase = host.stateFlow.value.voicePhase
+        if (phase is VoicePhase.Recording && !phase.isHandsFree) {
+            host.stateFlow.update {
+                it.copy(voicePhase = VoicePhase.Recording(isHandsFree = true))
+            }
+            startHandsFreeSilenceMonitor()
+        }
+    }
+
     fun handleMicPressUp() {
         if (host.stateFlow.value.isArcTranslateActive) {
             releaseArcTranslate()

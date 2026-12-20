@@ -327,6 +327,22 @@ private fun VoiceAndHotwordsPane(
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
 
             PreferenceSwitchRow(
+                title = tr("语音转文本自动聆听", "Auto-Listen for Speech-to-Text", "語音轉文本自動聆聽"),
+                subtitle = tr(
+                    "打字切换语音转文本时自动开始聆听",
+                    "Start listening when switching from typing to speech-to-text",
+                    "打字切換語音轉文本時自動開始聆聽"
+                ),
+                checked = settings.voiceTapAutoListenEnabled,
+                onCheckedChange = { enabled ->
+                    repository.updateSettings { it.copy(voiceTapAutoListenEnabled = enabled) }
+                },
+                modifier = Modifier.settingSearchAnchor(SettingAnchorId.VOICE_TAP_AUTO_LISTEN)
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+
+            PreferenceSwitchRow(
                 title = tr("轻声高灵敏收音", "Whisper High-Sensitivity Mode", "輕聲高靈敏收音"),
                 subtitle = tr(
                     "安静环境轻声口述，语音面板可随时切换",
